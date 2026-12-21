@@ -1,16 +1,16 @@
 <!doctype html>
 <!--
   РЕМЖУРНАЛ · Абоненты (домофон) + Заявки
-  Excel «Начисления <улица> <дом> <месяц> <год>.xlsx»: двухэтажная шапка,
-  блок месяца [Тариф|начислено|оплачено|баланс|Должник|Отключить|Подключить].
-  Должник строго по «X», баланс как в файле, один файл = один дом.
+  Excel «Начисления <улица> <дом> <месяц> <год>.xlsx» → справочник лицевых счетов.
+  Синхронизация GitHub: файл на дом + meta.json (объединение, а не перезапись),
+  повторы при сбоях, докачка недостающих домов, диагностика и починка.
 -->
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>РемЖурнал · Абоненты и заявки</title>
-<meta name="description" content="Лицевые счета из Excel по домам: начислено, оплачено, баланс, должник по колонке X. Заявки на ремонт с привязкой к счёту.">
+<meta name="description" content="Лицевые счета из Excel по домам: начислено, оплачено, баланс, должник по колонке X. Заявки на ремонт. Синхронизация между телефонами.">
 <meta name="theme-color" content="#0b1c2e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -128,6 +128,7 @@ a{color:var(--cyan-d)}
 .lamp{width:10px;height:10px;border-radius:50%;background:#5a6b7e;flex:none;box-shadow:0 0 0 3px rgba(255,255,255,.06)}
 .lamp.ok{background:#35d07f;box-shadow:0 0 10px rgba(53,208,127,.8);animation:lp 2.4s infinite}
 .lamp.err{background:var(--red);box-shadow:0 0 10px rgba(229,52,63,.8)}
+.lamp.warn{background:var(--amber);box-shadow:0 0 10px rgba(255,159,28,.85)}
 .lamp.busy{background:var(--amber);box-shadow:0 0 10px rgba(255,159,28,.8);animation:lp .8s infinite}
 .lamp.setup{background:var(--cyan);box-shadow:0 0 10px rgba(13,155,224,.8)}
 @keyframes lp{0%,100%{opacity:1}50%{opacity:.45}}
@@ -163,10 +164,14 @@ select.ctl:hover{border-color:var(--navy-600)}
 #lampBtn{position:relative}
 #lampBtn .lamp{position:absolute;top:7px;right:7px;width:9px;height:9px}
 .sep{width:1px;height:28px;background:var(--line2);flex:none}
-#demoBar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 0;padding:12px 14px;border-radius:14px;background:linear-gradient(120deg,var(--violet-s),var(--magenta-s));border:1.5px solid #d3c4ff;box-shadow:var(--sh)}
-#demoBar .di{width:38px;height:38px;border-radius:11px;background:#fff;color:#5a2fd0;display:grid;place-items:center;flex:none;border:1px solid #d3c4ff}
-#demoBar .dt{flex:1;min-width:200px;font-size:13px;line-height:1.5;color:#4a2a8c}
-#demoBar .dt b{font-family:var(--disp);font-size:13.5px;display:block;color:#3d1f7a}
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 0;padding:12px 14px;border-radius:14px;box-shadow:var(--sh)}
+.bar .bi{width:38px;height:38px;border-radius:11px;background:#fff;display:grid;place-items:center;flex:none;border:1px solid currentColor}
+.bar .bt{flex:1;min-width:200px;font-size:13px;line-height:1.5}
+.bar .bt b{font-family:var(--disp);font-size:13.5px;display:block}
+#demoBar{background:linear-gradient(120deg,var(--violet-s),var(--magenta-s));border:1.5px solid #d3c4ff;color:#4a2a8c}
+#demoBar .bi{color:#5a2fd0;border-color:#d3c4ff}
+#syncWarn{background:linear-gradient(120deg,var(--amber-s),var(--red-s));border:1.5px solid #f0c98a;color:var(--amber-d)}
+#syncWarn .bi{color:var(--amber-d);border-color:#f0c98a}
 #stats{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:16px 0 4px}
 .tile{position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 15px 12px;box-shadow:var(--sh);text-align:left;width:100%;font:inherit;display:block}
 .tile::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--tc,var(--amber))}
@@ -309,9 +314,9 @@ body.hasbulk #fab{bottom:calc(92px + var(--sb))}
 .toast.ok .ic{color:#4ade80}.toast.err .ic{color:#ff9aa0}
 .toast span{flex:1;line-height:1.42}
 .ub{color:var(--amber);font-weight:700;font-size:12.5px;padding:6px 10px;border-radius:9px;border:1px solid rgba(255,159,28,.5);white-space:nowrap}
-.ub:hover{background:rgba(255,159,28,.15)}
-.toast .bar{position:absolute;left:0;bottom:0;height:2.5px;background:linear-gradient(90deg,var(--amber),var(--cyan));width:100%;animation-name:br;animation-timing-function:linear;animation-fill-mode:forwards}
-@keyframes br{from{width:100%}to{width:0}}
+.ub:hover{background:rgba(255,259,28,.15)}
+.toast .tbar{position:absolute;left:0;bottom:0;height:2.5px;background:linear-gradient(90deg,var(--amber),var(--cyan));width:100%;animation-name:brun;animation-timing-function:linear;animation-fill-mode:forwards}
+@keyframes brun{from{width:100%}to{width:0}}
 #ov{position:fixed;inset:0;background:rgba(11,28,46,.52);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);z-index:90;opacity:0;transition:opacity .22s}
 #ov.open{opacity:1}
 #drawer{position:fixed;top:0;right:0;bottom:0;width:470px;max-width:100%;background:var(--surface);z-index:95;display:flex;flex-direction:column;border-left:1px solid var(--line);box-shadow:-20px 0 60px rgba(11,28,46,.3);transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);visibility:hidden}
@@ -382,7 +387,6 @@ textarea.fi{height:auto;min-height:78px;padding:11px 13px;resize:vertical;line-h
 .seg{display:flex;border:1.5px solid var(--line2);border-radius:12px;overflow:hidden;margin-top:8px}
 .seg label{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;height:44px;font-size:13.5px;font-weight:600;color:var(--ink2);cursor:pointer;transition:.15s;background:#fff;text-align:center;position:relative}
 .seg label+label{border-left:1.5px solid var(--line2)}
-.seg input{position:absolute;opacity:0;width:1px;height:1px}
 .seg label.on{background:linear-gradient(180deg,var(--navy-700),var(--navy-800));color:var(--paper)}
 .seg label.on .ic{color:var(--amber)}
 .paidB{display:none}
@@ -409,8 +413,8 @@ textarea.fi{height:auto;min-height:78px;padding:11px 13px;resize:vertical;line-h
 .fitem .frow{display:grid;grid-template-columns:2fr 1fr 1.4fr;gap:8px;margin-top:9px}
 .fitem .frow .fi,.fitem .frow select.ctl{height:38px;font-size:13px;max-width:none;width:100%}
 .fitem .frow label{font-size:10px;font-family:var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--ink3);display:block;margin-bottom:4px}
-.prev{overflow:auto;border:1px solid var(--line);border-radius:12px;margin-top:10px;scrollbar-width:thin;max-height:300px}
-.prev table{border-collapse:collapse;width:100%;font-size:12px;min-width:640px}
+.prev{overflow:auto;border:1px solid var(--line);border-radius:12px;margin-top:10px;scrollbar-width:thin;max-height:320px}
+.prev table{border-collapse:collapse;width:100%;font-size:12px;min-width:600px}
 .prev th{background:var(--navy-800);color:var(--paper);font-family:var(--mono);font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;padding:8px 10px;text-align:left;white-space:nowrap;position:sticky;top:0;z-index:1}
 .prev td{padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .prev tr:last-child td{border-bottom:0}
@@ -453,6 +457,7 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
 .pick .pm{flex:1;min-width:0}
 .pick .pn{font-family:var(--mono);font-weight:700;color:var(--navy-800)}
 .pick .ps{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log{font-family:var(--mono);font-size:11px;line-height:1.6;background:var(--navy-900);color:#cfe0f0;border-radius:11px;padding:11px 12px;max-height:190px;overflow:auto;margin-top:10px;white-space:pre-wrap;word-break:break-word;scrollbar-width:thin}
 #sbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:210;background:linear-gradient(90deg,var(--amber),var(--cyan),var(--magenta),var(--amber));background-size:300% 100%;animation:ss 1.1s linear infinite}
 @keyframes ss{from{background-position:0 0}to{background-position:300% 0}}
 @media(max-width:1240px){#stats{grid-template-columns:1fr 1fr}.rep{grid-template-columns:1fr 1fr}}
@@ -537,6 +542,8 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
 <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0V9zM12 18v3"/></symbol>
 <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h4"/></symbol>
 <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L5 19a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 19l-5-10V3"/><path d="M7.5 15h9"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></symbol>
+<symbol id="i-tool" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.5"/></symbol>
 </svg>
 
 <div id="sbar" hidden></div>
@@ -557,7 +564,7 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
   <div><div class="sh">Облако</div>
    <div class="syncc" style="margin-top:8px">
     <div class="srow"><span class="lamp" id="sideLamp"></span><span id="sideSync">Синхронизация выключена</span></div>
-    <button class="sb" id="sideSyncBtn"><svg class="ic sm"><use href="#i-cloud"/></svg>Настроить GitHub</button>
+    <button class="sb" id="sideSyncBtn"><svg class="ic sm"><use href="#i-cloud"/></svg>Синхронизация и связь</button>
    </div></div>
   <div class="sfoot">
    <div class="sbtns">
@@ -591,9 +598,16 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
   <button class="btn btn-p" id="newBtn"><svg class="ic"><use href="#i-ul"/></svg><span id="newLbl">Импорт Excel</span></button>
  </header>
 
- <div id="demoBar" hidden>
-  <span class="di"><svg class="ic"><use href="#i-flask"/></svg></span>
-  <span class="dt"><b>В журнале демонстрационные данные</b><span id="demoTxt"></span></span>
+ <div class="bar" id="syncWarn" hidden>
+  <span class="bi"><svg class="ic"><use href="#i-alert"/></svg></span>
+  <span class="bt"><b>Синхронизация неполная</b><span id="syncWarnTxt"></span></span>
+  <button class="btn btn-n sm" id="syncFix"><svg class="ic sm"><use href="#i-tool"/></svg>Досинхронизировать</button>
+  <button class="btn btn-g sm" id="syncOpen">Подробно</button>
+ </div>
+
+ <div class="bar" id="demoBar" hidden>
+  <span class="bi"><svg class="ic"><use href="#i-flask"/></svg></span>
+  <span class="bt"><b>В журнале демонстрационные данные</b><span id="demoTxt"></span></span>
   <button class="btn btn-g sm" id="demoHide">Скрыть демо</button>
   <button class="btn btn-d sm" id="demoPurge"><svg class="ic sm"><use href="#i-trash"/></svg>Удалить демо</button>
  </div>
@@ -679,15 +693,16 @@ const pNum=v=>{if(v===null||v===undefined||v==='')return NaN;if(typeof v==='numb
 const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const HUES=['#e5343f','#ff9f1c','#d62f92','#0d9be0','#7c4dff','#12a05c'];
+const strip=o=>{const c=Object.assign({},o);delete c._h;return c;};
 
 let S={sec:'acc',accounts:[],houses:[],records:[],views:[],
  fAcc:{deb:false,house:'all',off:false,nc:false,pos:false},
  fReq:{status:'all',payment:'all',date:'all',deb:false},
  qAcc:'',qReq:'',qHouse:'',
  prefs:{sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},
- sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0}};
+ sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[]}};
 const UI={sel:new Set(),page:60,dk:null,did:null,flash:null,anim:true,refocus:null,noClick:0,warned:false};
-const RT={busy:false,status:'off'};
+const RT={busy:false,status:'off',phase:'',done:0,total:0};
 const LA=()=>S.accounts.filter(a=>!a.deleted);
 const LH=()=>S.houses.filter(h=>!h.deleted);
 const LR=()=>S.records.filter(r=>!r.deleted);
@@ -703,18 +718,19 @@ const touch=o=>{o.updatedAt=Date.now();o.dirty=true;};
 const hayA=a=>{a._h=(a.ls+' '+hFull(a)+' '+a.flat+' '+a.entrance+' '+a.phone+' '+dg(a.phone)+' '+a.note).toLowerCase();};
 const hayR=r=>{const a=r.accountId?A(r.accountId):byLs(r.ls);r._h=(r.street+' '+r.houseNum+' '+r.flat+' '+r.ls+' '+r.problem+' '+r.phone+' '+dg(r.phone)+' '+(a?hFull(a):'')).toLowerCase();};
 const minOrder=()=>LR().reduce((m,r)=>Math.min(m,r.order),0);
-const periodLabel=p=>{if(!p)return'—';const s=p.split('-');return (MON[+s[1]-1]||'')+' '+s[0];};
+const periodLabel=p=>{if(!p)return'—';const s=String(p).split('-');return (MON[+s[1]-1]||'')+' '+s[0];};
 const demoCount=()=>LA().filter(a=>a.demo).length;
 const vis=o=>!(S.prefs.hideDemo&&o.demo);
 const curPeriod=()=>{const a=LA().filter(x=>!x.demo)[0]||LA()[0];if(a&&a.period)return a.period;const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1);};
+const houseFile=h=>h.file||('houses/'+h.id+'.json');
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify({...S,accounts:S.accounts.map(a=>{const c={...a};delete c._h;return c;}),records:S.records.map(r=>{const c={...r};delete c._h;return c;})}));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{accounts:S.accounts.map(strip),records:S.records.map(strip),sync:Object.assign({},S.sync,{log:(S.sync.log||[]).slice(-60)})})));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
 function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return false;const s=JSON.parse(raw);if(!s||!Array.isArray(s.accounts))return false;
  S=Object.assign({},S,s);
  S.prefs=Object.assign({sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},s.prefs||{});
  S.fAcc=Object.assign({deb:false,house:'all',off:false,nc:false,pos:false},s.fAcc||{});
  S.fReq=Object.assign({status:'all',payment:'all',date:'all',deb:false},s.fReq||{});
- S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0},s.sync||{});
+ S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[]},s.sync||{});
  S.houses=Array.isArray(s.houses)?s.houses:[];S.records=Array.isArray(s.records)?s.records:[];S.views=Array.isArray(s.views)?s.views:[];
  if(!['acc','houses','req'].includes(S.sec))S.sec='acc';
  S.accounts.forEach(a=>{a.dirty=!!a.dirty;a.deleted=!!a.deleted;if(a.manualDeb===undefined)a.manualDeb=null;});
@@ -722,18 +738,14 @@ function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return false;con
  return true;}catch(e){return false;}}
 function commit(o){save();renderAll(o);if(S.sync.enabled)pushSoon();}
 
-/* ---------- слои / диалоги ---------- */
+/* ---------- слои ---------- */
 const Layers=[];
 function syncOv(){
   const ov=$('#ov');
   if(Layers.length){ov.hidden=false;requestAnimationFrame(()=>ov.classList.add('open'));document.documentElement.classList.add('lock');}
   else{ov.classList.remove('open');document.documentElement.classList.remove('lock');setTimeout(()=>{if(!Layers.length)ov.hidden=true;},230);}
 }
-function pushLayer(root,isStatic){
-  Layers.push({root:root,static:!!isStatic,prev:document.activeElement});
-  syncOv();
-  requestAnimationFrame(()=>root.classList.add('open'));
-}
+function pushLayer(root,isStatic){Layers.push({root:root,static:!!isStatic,prev:document.activeElement});syncOv();requestAnimationFrame(()=>root.classList.add('open'));}
 function closeLayer(root){
   const i=Layers.findIndex(l=>l.root===root);if(i<0)return;
   const L=Layers[i];Layers.splice(i,1);
@@ -744,14 +756,15 @@ function closeLayer(root){
 }
 function closeTop(){if(Layers.length)closeLayer(Layers[Layers.length-1].root);}
 function closeSide(){if(Layers.length&&Layers[Layers.length-1].root===$('#side'))closeTop();}
+function reportError(e){const m=(e&&e.message)?e.message:String(e);toast('Ошибка интерфейса: '+m,{type:'error',dur:9000});if(window.console&&console.error)console.error(e);}
+function guard(fn){return function(){try{return fn.apply(this,arguments);}catch(e){reportError(e);}};}
 function dialog(opt){
   const root=document.createElement('div');
   root.className='dlg';
   root.innerHTML='<div class="dlg-card"'+(opt.width?' style="max-width:'+opt.width+'px"':'')+' role="dialog" aria-modal="true">'
    +'<div class="dh2">'+ic(opt.icon||'info','ic hd')+'<h2>'+esc(opt.title||'')+'</h2><button type="button" class="ib sm" data-x aria-label="Закрыть">'+ic('x','ic sm')+'</button></div>'
    +'<div class="db2">'+(opt.body||'')+'</div>'
-   +(opt.footer?'<div class="df2">'+opt.footer+'</div>':'')
-   +'</div>';
+   +(opt.footer?'<div class="df2">'+opt.footer+'</div>':'')+'</div>';
   document.body.appendChild(root);
   pushLayer(root,false);
   const q=s=>root.querySelector(s);
@@ -762,18 +775,12 @@ function dialog(opt){
   setTimeout(()=>{const f=q('[data-af]')||q('input:not([type=hidden]),select,textarea')||q('button');if(f&&f.focus)f.focus();},70);
   return {root:root,q:q,close:close};
 }
-function reportError(e){
-  const m=(e&&e.message)?e.message:String(e);
-  toast('Ошибка интерфейса: '+m,{type:'error',dur:9000});
-  if(window.console&&console.error)console.error(e);
-}
-function guard(fn){return function(){try{return fn.apply(this,arguments);}catch(e){reportError(e);}};}
 
 /* ---------- toast / sound ---------- */
 function toast(msg,o){
   o=o||{};const type=o.type||'info',undo=o.undo||null,dur=o.dur||3800;
   const t=document.createElement('div');t.className='toast '+(type==='success'?'ok':type==='error'?'err':'');
-  t.innerHTML=ic(type==='success'?'check':type==='error'?'alert':'info')+'<span>'+esc(msg)+'</span>'+(undo?'<button type="button" class="ub">Отменить</button>':'')+'<i class="bar" style="animation-duration:'+dur+'ms"></i>';
+  t.innerHTML=ic(type==='success'?'check':type==='error'?'alert':'info')+'<span>'+esc(msg)+'</span>'+(undo?'<button type="button" class="ub">Отменить</button>':'')+'<i class="tbar" style="animation-duration:'+dur+'ms"></i>';
   const kill=()=>{clearTimeout(tm);t.classList.remove('show');setTimeout(()=>{if(t.parentNode)t.parentNode.removeChild(t);},250);};
   if(undo)t.querySelector('.ub').addEventListener('click',guard(()=>{undo();snd('undo');toast('Действие отменено',{type:'success'});kill();}));
   $('#toasts').appendChild(t);requestAnimationFrame(()=>t.classList.add('show'));
@@ -826,9 +833,7 @@ function seed(){
   return{houses:hs,accounts:as,records:rs};
 }
 function purgeDemo(silent){
-  const sa=JSON.parse(JSON.stringify(S.accounts.map(a=>{const c={...a};delete c._h;return c;})));
-  const sh=JSON.parse(JSON.stringify(S.houses));
-  const sr=JSON.parse(JSON.stringify(S.records.map(r=>{const c={...r};delete c._h;return c;})));
+  const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
   let n=0;
   S.accounts.forEach(a=>{if(a.demo&&!a.deleted){a.deleted=true;touch(a);n++;UI.sel.delete(a.id);}});
   S.houses.forEach(h=>{if(h.demo&&!h.deleted){h.deleted=true;touch(h);}});
@@ -971,6 +976,8 @@ function houseCard(h){
   const tmin=tars.length?Math.min.apply(null,tars):0,tmax=tars.length?Math.max.apply(null,tars):0;
   const open=LR().filter(r=>as.some(a=>a.id===r.accountId)&&!r.done&&vis(r)).length;
   const per=(as[0]&&as[0].period)||h.period;
+  const dg2=S.sync.diag&&S.sync.diag.houses?S.sync.diag.houses.find(x=>x.id===h.id):null;
+  const cloud=!S.sync.enabled?'':dg2?(dg2.remote===null?'<span class="tag off">нет в облаке</span>':'<span class="tag on">в облаке '+dg2.remote+'</span>'):'';
   return '<article class="hcard" data-hid="'+h.id+'" tabindex="0" role="button">'
    +'<h4>'+esc(h.street)+(h.num?', '+esc(h.num):'')+(h.demo?' <span class="tag demo">демо</span>':'')+'</h4><div class="hs">'+periodLabel(per)+' · '+esc(h.source||'файл не указан')+'</div>'
    +'<div class="hstats"><div class="hstat"><b>'+as.length+'</b><span>лицевых счетов</span></div>'
@@ -978,7 +985,7 @@ function houseCard(h){
    +'<div class="hstat d"><b>'+num(debt)+' ₽</b><span>общий долг</span></div>'
    +'<div class="hstat"><b>'+open+'</b><span>заявок в работе</span></div></div>'
    +'<div class="hbar"><i style="width:'+(as.length?dn/as.length*100:0)+'%;background:linear-gradient(90deg,#f0555f,var(--red))"></i><i style="width:'+(as.length?pos/as.length*100:0)+'%;background:linear-gradient(90deg,#1cb56b,var(--green))"></i></div>'
-   +'<div class="hs" style="margin-top:8px">Тариф '+(tmin?num(tmin)+(tmax!==tmin?'–'+num(tmax):'')+' ₽/мес':'не задан')+'</div>'
+   +'<div class="hs" style="margin-top:8px;display:flex;gap:6px;align-items:center">Тариф '+(tmin?num(tmin)+(tmax!==tmin?'–'+num(tmax):'')+' ₽/мес':'не задан')+cloud+'</div>'
    +'<div class="hacts"><button class="btn btn-n sm" data-hact="open">'+ic('wallet','ic sm')+'Счета</button>'
    +'<button class="btn btn-d sm" data-hact="deb">'+ic('alert','ic sm')+'Должники</button>'
    +'<button class="btn btn-g sm" data-hact="csv">'+ic('dl','ic sm')+'CSV</button>'
@@ -1126,24 +1133,43 @@ function renderBulk(){
   $('#bulkAcc').hidden=S.sec!=='acc';$('#bulkReq').hidden=S.sec!=='req';
 }
 function cfgOk(){const s=S.sync;return !!(s.owner&&s.repo&&s.token);}
+function syncState(){
+  const s=S.sync,d=s.diag;
+  if(!cfgOk())return (s.owner||s.repo||s.token)?'setup':'off';
+  if(!s.enabled)return 'off';
+  if(RT.busy)return 'busy';
+  if(d&&d.partial)return 'warn';
+  if(s.fails>=2)return 'err';
+  return 'ok';
+}
+function syncText(){
+  const s=S.sync,d=s.diag;
+  if(!cfgOk())return 'Заполните владельца, репозиторий и токен';
+  if(!s.enabled)return 'Синхронизация выключена';
+  if(RT.busy)return RT.phase+' '+(RT.total?RT.done+'/'+RT.total:'');
+  if(d&&d.partial)return 'Неполно: домов в облаке '+d.remoteHouses+' из '+d.localHouses;
+  if(s.fails>=2)return 'Ошибка связи — повторяем';
+  if(s.last)return 'Синхр. в '+fDT(s.last).slice(-5);
+  return 'Включена, ещё не синхронизировано';
+}
 function renderSync(){
-  const s=S.sync;
-  const st=(!cfgOk()||!s.enabled)?((!cfgOk()&&(s.owner||s.repo||s.token))?'setup':'off'):(RT.busy?'busy':RT.status);
+  const st=syncState();
   ['topLamp','sideLamp'].forEach(id=>{const e=$('#'+id);if(e)e.className='lamp'+(st==='off'?'':' '+st);});
   const ml=$('#modLamp');if(ml)ml.className='lamp'+(st==='off'?'':' '+st);
-  const pend=S.accounts.filter(a=>a.dirty).length+S.records.filter(r=>r.dirty).length+S.houses.filter(h=>h.dirty).length;
-  let t;
-  if(!cfgOk())t='Заполните владельца, репозиторий и токен';
-  else if(!s.enabled)t='Синхронизация выключена';
-  else if(RT.busy)t='Синхронизация…';
-  else if(st==='err')t='Ошибка связи — повторим ('+(s.fails||1)+')';
-  else if(s.last)t='Синхр. в '+fDT(s.last).slice(-5)+(pend?' · ожидают: '+pend:'');
-  else t='Включена, ещё не синхронизировано';
+  const t=syncText();
   $('#sideSync').textContent=t;const stx=$('#syncTxt');if(stx)stx.textContent=t;
-  const gl=$('#gLabel');if(gl)gl.textContent=(s.owner&&s.repo)?s.owner+'/'+s.repo:'—';
+  const gl=$('#gLabel');if(gl)gl.textContent=(S.sync.owner&&S.sync.repo)?S.sync.owner+'/'+S.sync.repo:'—';
   $('#sbar').hidden=!RT.busy;
+  const d=S.sync.diag,w=$('#syncWarn');
+  const bad=S.sync.enabled&&d&&(d.partial||(d.errors&&d.errors.length));
+  w.hidden=!bad;
+  if(bad){
+    const miss=(d.houses||[]).filter(x=>x.remote===null).map(x=>x.name);
+    $('#syncWarnTxt').textContent='В облаке '+(d.remoteHouses||0)+' из '+(d.localHouses||0)+' домов'+(miss.length?' · нет файлов: '+miss.join(', '):'')+(d.errors&&d.errors.length?' · ошибок: '+d.errors.length:'')+'. Данные не потеряны — нажмите «Досинхронизировать».';
+  }
   const na=LA().filter(vis).length,nh=LH().filter(vis).length,nr=LR().filter(vis).length;
-  $('#snote').innerHTML='v6.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(s.enabled?'<br>копия в GitHub по домам':'<br>данные только на этом устройстве');
+  const pend=S.accounts.filter(a=>a.dirty).length+S.records.filter(r=>r.dirty).length+S.houses.filter(h=>h.dirty).length;
+  $('#snote').innerHTML='v7.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(S.sync.enabled?'<br>GitHub · к отправке '+pend:'<br>данные только на этом устройстве');
 }
 function syncUI(){
   $$('.stab,.tt').forEach(b=>b.classList.toggle('on',b.dataset.sec===S.sec));
@@ -1172,6 +1198,7 @@ function renderAll(o){
   if(o.flash)UI.flash=o.flash;
   syncUI();renderDemoBar();renderNav();renderStats();renderChart();renderChips();renderList();renderBulk();renderSync();
   if(UI.did&&Layers.some(l=>l.root===$('#drawer')))renderDrawer(UI.dk,UI.did,true);
+  const sr=$('#syncRep');if(sr)sr.innerHTML=syncReportHTML();
 }
 
 /* ---------- drawer ---------- */
@@ -1300,7 +1327,7 @@ function openReq(id,prefAcc){
   +'</div></div></div>'
   +'<div class="fs">Статус</div>'
   +'<div class="swr"><div class="t">Отметка о выполнении<div class="s">работа завершена</div></div><label class="sw"><input type="checkbox" data-f="done"'+(r&&r.done?' checked':'')+'><i></i></label></div>';
-  const d=dialog({title:r?'Редактирование заявки':'Новая заявка',icon:'wrench',width:620,body:body,
+  dialog({title:r?'Редактирование заявки':'Новая заявка',icon:'wrench',width:620,body:body,
     footer:'<button type="button" class="btn btn-g" data-f="cancel">Отмена</button><button type="button" class="btn btn-p" data-f="save">'+ic('check')+'Сохранить заявку</button>',
     mount:function(root,q,close){
       let accId=linked?linked.id:null;
@@ -1359,13 +1386,11 @@ function openReq(id,prefAcc){
         let rid=r?r.id:null;
         if(rid){const rec=R(rid);Object.assign(rec,data);rec.demo=false;touch(rec);hayR(rec);}
         else{rid=uid();const rec=Object.assign({id:rid},data,{demo:false,createdAt:now,updatedAt:now,order:minOrder()-10,deleted:false,dirty:true});hayR(rec);S.records.push(rec);}
-        close();
-        S.sec='req';UI.page=60;
+        close();S.sec='req';UI.page=60;
         commit({flash:rid,anim:true});snd('save');
         toast(r?'Заявка обновлена':'Заявка создана и добавлена в журнал',{type:'success'});
       }));
     }});
-  return d;
 }
 
 /* ---------- редактор счёта ---------- */
@@ -1445,7 +1470,7 @@ function openDebt(){
   const per=(rows[0]&&rows[0].period)||(LA().filter(vis)[0]||{}).period;
   const demoN=rows.filter(a=>a.demo).length;
   const body='<div class="note" style="margin-top:0">Сумма долга = сумма <b>отрицательных значений колонки «баланс»</b> за <b>'+periodLabel(per)+'</b> '+scope+'. Приложение ничего не начисляет и не пересчитывает — берутся готовые числа из Excel.'
-   +'<br>Счетов с минусом: <b>'+rows.length+'</b> · итого <b>'+money(total)+'</b>'+(demoN?'<br><b style="color:var(--red-d)">Внимание:</b> '+demoN+' '+pl(demoN,'строка','строки','строк')+' — демо-данные, не из ваших файлов.':'')+'</div>'
+   +'<br>Счетов с минусом: <b>'+rows.length+'</b> · итого <b>'+money(total)+'</b>'+(demoN?'<br><b style="color:var(--red-d)">Внимание:</b> '+demoN+' '+pl(demoN,'строка','строки','строк')+' — демо-данные.':'')+'</div>'
    +'<div class="prev">'+(rows.length?'<table><thead><tr><th>ЛС</th><th>Дом</th><th>Под.</th><th>Кв.</th><th>Тариф</th><th>Начислено</th><th>Оплачено</th><th>Баланс</th><th>X</th></tr></thead><tbody>'
    +rows.map(a=>'<tr><td class="n">'+esc(a.ls)+(a.demo?' <span class="tag demo">демо</span>':'')+'</td><td>'+esc(hFull(a))+'</td><td>'+esc(a.entrance||'—')+'</td><td>'+esc(a.flat||'—')+'</td><td>'+num(a.tariff)+'</td><td class="n">'+num(a.accrued)+'</td><td class="pos">'+num(a.paid)+'</td><td class="neg">'+signed(a.balance)+'</td><td class="x">'+(debtor(a)?'X':'')+'</td></tr>').join('')
    +'</tbody><tfoot><tr><td colspan="7">Итого долга</td><td class="neg">'+money(total)+'</td><td></td></tr></tfoot></table>'
@@ -1601,7 +1626,7 @@ function openImport(){
         +sample.map(o=>'<tr><td class="n">'+esc(o.ls)+'</td><td>'+esc(o.street||'—')+'</td><td>'+esc(o.num||o.houseNum||'—')+'</td><td>'+esc(o.entrance||'—')+'</td><td>'+esc(o.flat||'—')+'</td><td>'+num(o.tariff)+'</td><td class="n">'+num(o.accrued)+'</td><td class="pos">'+num(o.paid)+'</td><td class="'+(o.balance<0?'neg':'pos')+'">'+signed(o.balance)+'</td><td class="x">'+(o.debtor?'X':'')+'</td><td>'+(o.off?'откл.':'вкл.')+'</td></tr>').join('')+'</tbody></table>';
        F('note').className='note'+(missing?' err':'');
        F('note').innerHTML=missing?'<b>Укажите улицу</b> для каждого файла — она обязательна и берётся из имени файла.'
-        :'Распознано <b>'+total+'</b> '+pl(total,'счёт','счета','счетов')+' в <b>'+ok.length+'</b> '+pl(ok.length,'файле','файлах','файлах')+' · должников по «X»: <b>'+debtors+'</b> · сумма долга: <b>'+money(sumDebt)+'</b>'+(skip?' · пропущено служебных строк: '+skip:'')+'<br>Баланс, начислено и оплачено берутся из файла как есть.';
+        :'Распознано <b>'+total+'</b> '+pl(total,'счёт','счета','счетов')+' в <b>'+ok.length+'</b> '+pl(ok.length,'файле','файлах','файлах')+' · должников по «X»: <b>'+debtors+'</b> · сумма долга: <b>'+money(sumDebt)+'</b>'+(skip?' · пропущено служебных строк: '+skip:'')+'<br>После импорта запустится отправка в облако — прогресс виден по индикатору сверху.';
        F('run').innerHTML=ic('check')+'Импортировать '+total+' '+pl(total,'счёт','счета','счетов');
      };
      const previewSoon=deb(()=>{if(files.some(f=>!f.error))render();},140);
@@ -1634,9 +1659,7 @@ function openImport(){
      F('run').addEventListener('click',guard(async()=>{
        const ok=files.filter(f=>!f.error&&f.street.trim());if(!ok.length)return;
        const upd=F('upd').checked,prune=F('prune').checked,killDemo=F('demo').checked&&demoCount()>0;
-       const sa=JSON.parse(JSON.stringify(S.accounts.map(a=>{const c={...a};delete c._h;return c;})));
-       const sh=JSON.parse(JSON.stringify(S.houses));
-       const sr=JSON.parse(JSON.stringify(S.records.map(r=>{const c={...r};delete c._h;return c;})));
+       const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
        F('prog').hidden=false;F('prog').querySelector('i').style.width='0%';F('run').disabled=true;
        if(killDemo)purgeDemo(true);
        let added=0,updated=0,debtors=0,removed=0,skipped=0,firstHouse='';
@@ -1677,6 +1700,7 @@ function openImport(){
        commit({anim:true});snd('imp');
        pushUndo('Импорт: +'+added+' / обновлено '+updated,()=>{S.accounts=sa;S.houses=sh;S.records=sr;S.accounts.forEach(hayA);S.records.forEach(hayR);commit({anim:true});});
        toast('Импорт завершён: '+added+' новых, '+updated+' обновлено'+(killDemo?' · демо удалено':''),{type:'success',dur:6000});
+       if(S.sync.enabled)setTimeout(()=>syncNow(true),400);
      }));
      render();
    }});
@@ -1717,18 +1741,18 @@ function openBackup(){
      root.addEventListener('click',guard(e=>{
        const b=e.target.closest('[data-b]');if(!b)return;
        const k=b.dataset.b;
-       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:6,exportedAt:Date.now(),houses:LH(),accounts:LA().map(a=>{const c={...a};delete c._h;return c;}),records:LR().map(r=>{const c={...r};delete c._h;return c;})},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
+       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:7,exportedAt:Date.now(),houses:LH(),accounts:LA().map(strip),records:LR().map(strip)},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
        else if(k==='acc'){dl('abonenty-'+stamp()+'.csv',accCsv(LA().filter(vis)),'text/csv;charset=utf-8');S.prefs.lastExport=Date.now();save();toast('Абоненты выгружены в CSV',{type:'success'});snd('save');}
        else if(k==='deb'){const list=LA().filter(a=>vis(a)&&debtor(a));dl('dolzhniki-'+stamp()+'.csv',accCsv(list),'text/csv;charset=utf-8');toast('Должников выгружено: '+list.length,{type:'success'});snd('save');}
        else if(k==='req'){dl('zayavki-'+stamp()+'.csv',reqCsv(),'text/csv;charset=utf-8');toast('Заявки выгружены',{type:'success'});snd('save');}
-       else if(k==='gh'){if(S.sync.owner&&S.sync.repo)window.open('https://github.com/'+S.sync.owner+'/'+S.sync.repo,'_blank','noopener');else toast('Сначала заполните репозиторий в синхронизации',{type:'error'});}
+       else if(k==='gh'){if(S.sync.owner&&S.sync.repo)window.open('https://github.com/'+S.sync.owner+'/'+S.sync.repo+'/tree/'+encodeURIComponent(S.sync.branch||'main'),'_blank','noopener');else toast('Сначала заполните репозиторий в синхронизации',{type:'error'});}
        else if(k==='rest'){const inp=$('#fileJ');inp.value='';inp.onchange=ev=>{if(ev.target.files[0])readJson(ev.target.files[0]);inp.onchange=null;};inp.click();}
        else if(k==='wipe'){close();wipeAll();}
      }));
    }});
 }
 function wipeAll(){
-  const sa=JSON.parse(JSON.stringify(S.accounts.map(a=>{const c={...a};delete c._h;return c;}))),sh=JSON.parse(JSON.stringify(S.houses)),sr=JSON.parse(JSON.stringify(S.records.map(r=>{const c={...r};delete c._h;return c;})));
+  const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
   S.accounts.forEach(a=>{if(!a.deleted){a.deleted=true;touch(a);}});
   S.houses.forEach(h=>{if(!h.deleted){h.deleted=true;touch(h);}});
   S.records.forEach(r=>{if(!r.deleted){r.deleted=true;touch(r);}});
@@ -1749,7 +1773,7 @@ function readJson(file){
       footer:'<button type="button" class="btn btn-g" data-f="x">Отмена</button><button type="button" class="btn btn-n" data-f="merge">Добавить</button><button type="button" class="btn btn-d" data-f="repl">Заменить всё</button>',
       mount:function(root,q,close){
         const apply=mode=>{
-          const sa=JSON.parse(JSON.stringify(S.accounts.map(a=>{const c={...a};delete c._h;return c;}))),sh=JSON.parse(JSON.stringify(S.houses)),sr=JSON.parse(JSON.stringify(S.records.map(r=>{const c={...r};delete c._h;return c;})));
+          const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
           if(mode==='replace'){S.accounts=accs;S.houses=hs;S.records=rs;}
           else{hs.forEach(h=>{if(!H(h.id))S.houses.push(h);});
             accs.forEach(a=>{const e=A(a.id);if(!e)S.accounts.push(a);else if(a.updatedAt>=e.updatedAt)Object.assign(e,a);});
@@ -1767,111 +1791,234 @@ function readJson(file){
   rd.readAsText(file);
 }
 
-/* ---------- GitHub ---------- */
+/* ---------- GitHub: устойчивая синхронизация ---------- */
 const GH='https://api.github.com';
 const hdr=()=>({Authorization:'Bearer '+S.sync.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
-function b64e(s){const b=new TextEncoder().encode(s);let x='';b.forEach(c=>x+=String.fromCharCode(c));return btoa(x);}
+function b64e(s){const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i++)x+=String.fromCharCode(b[i]);return btoa(x);}
 function b64d(s){const x=atob(String(s||'').replace(/\s/g,''));return new TextDecoder().decode(Uint8Array.from(x,c=>c.charCodeAt(0)));}
-async function gh(path,opts,att){
-  opts=opts||{};att=att||0;
-  const c=new AbortController(),t=setTimeout(()=>c.abort(),15000);
-  try{const r=await fetch(GH+path,Object.assign({},opts,{signal:c.signal,headers:Object.assign({},hdr(),opts.headers||{})}));
-    if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}return r;}
-  catch(e){const tr=!e.status||e.status>=500||e.name==='AbortError';
-    if(tr&&att<2){await sleep(700*(att+1));return gh(path,opts,att+1);}throw e;}
-  finally{clearTimeout(t);}
+function logSync(msg){S.sync.log=(S.sync.log||[]);S.sync.log.push(fDT(Date.now())+' · '+msg);if(S.sync.log.length>60)S.sync.log=S.sync.log.slice(-60);const el=$('#syncLog');if(el){el.textContent=S.sync.log.join('\n');el.scrollTop=el.scrollHeight;}}
+async function gh(path,opts,attempt){
+  opts=opts||{};attempt=attempt||0;
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),30000);
+  try{
+    const r=await fetch(GH+path,Object.assign({},opts,{signal:c.signal,headers:Object.assign({},hdr(),opts.headers||{})}));
+    if(r.ok)return r;
+    const e=new Error('HTTP '+r.status);e.status=r.status;
+    e.retryAfter=+(r.headers.get('Retry-After')||0);
+    try{const j=await r.json();e.body=j&&j.message?j.message:'';}catch(x){e.body='';}
+    throw e;
+  }catch(e){
+    const st=e.status||0;
+    const rateLimited=(st===403||st===429)&&(/rate limit/i.test(e.body||'')||e.retryAfter>0);
+    const transient=!st||st>=500||e.name==='AbortError';
+    if((rateLimited||transient)&&attempt<4){
+      const wait=rateLimited?Math.max(1500,(e.retryAfter?e.retryAfter*1000:2500*(attempt+1))):900*(attempt+1);
+      logSync('повтор '+(attempt+1)+' через '+Math.round(wait/1000)+'с · '+path+(st?' (HTTP '+st+')':' (сеть)'));
+      await sleep(wait);return gh(path,opts,attempt+1);
+    }
+    throw e;
+  }finally{clearTimeout(t);}
 }
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
+const repoPath=p=>'/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(p)+'?ref='+encodeURIComponent(S.sync.branch);
 async function ghGet(path){
-  try{const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path)+'?ref='+encodeURIComponent(S.sync.branch));
-    const j=await r.json();S.sync.shas[path]=j.sha;return JSON.parse(b64d(j.content));}
+  try{const r=await gh(repoPath(path));const j=await r.json();S.sync.shas[path]=j.sha;
+    if(j.content)return JSON.parse(b64d(j.content));
+    if(j.git_url){const b=await (await gh(j.git_url)).json();return JSON.parse(b64d(b.content));}
+    return null;}
   catch(e){if(e.status===404){S.sync.shas[path]='';return null;}throw e;}
 }
-async function ghPut(path,data,retried){
-  const body={message:'РемЖурнал · '+path+' · '+fDT(Date.now()),content:b64e(JSON.stringify(data)),branch:S.sync.branch};
-  if(S.sync.shas[path])body.sha=S.sync.shas[path];
-  try{const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json();if(j.content&&j.content.sha)S.sync.shas[path]=j.content.sha;return true;}
-  catch(e){if((e.status===409||e.status===422)&&!retried){await ghGet(path);return ghPut(path,data,true);}throw e;}
+async function ghPut(path,data){
+  for(let attempt=0;attempt<4;attempt++){
+    const body={message:'РемЖурнал · '+path+' · '+fDT(Date.now()),content:b64e(JSON.stringify(data)),branch:S.sync.branch};
+    if(S.sync.shas[path])body.sha=S.sync.shas[path];
+    try{
+      const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const j=await r.json();if(j.content&&j.content.sha)S.sync.shas[path]=j.content.sha;
+      return true;
+    }catch(e){
+      if(e.status===409||e.status===422){
+        logSync('конфликт версии · '+path+' — перечитываю');
+        try{const cur=await gh(repoPath(path));const jj=await cur.json();S.sync.shas[path]=jj.sha;}catch(x){S.sync.shas[path]='';}
+        await sleep(500);continue;
+      }
+      if(e.status===404){S.sync.shas[path]='';await sleep(300);continue;}
+      throw e;
+    }
+  }
+  throw new Error('Не удалось записать '+path+' после 4 попыток');
 }
-function mergeInto(local,remote){
+function mergeList(local,remote){
   let ch=false;
-  (remote||[]).forEach(rr=>{if(!rr||!rr.id)return;const l=local.find(x=>x.id===rr.id),ru=+rr.updatedAt||0;
+  (remote||[]).forEach(rr=>{
+    if(!rr||!rr.id)return;
+    const l=local.find(x=>x.id===rr.id),ru=+rr.updatedAt||0;
     if(!l){local.push(Object.assign({},rr,{dirty:false}));ch=true;}
-    else if(ru>l.updatedAt||(ru===l.updatedAt&&!l.dirty)){Object.assign(l,rr,{dirty:false});ch=true;}});
+    else if(ru>(+l.updatedAt||0)||(ru===(+l.updatedAt||0)&&!l.dirty)){Object.assign(l,rr,{dirty:false});ch=true;}
+  });
   return ch;
 }
-async function syncNow(manual){
+function metaFromLocal(){
+  return S.houses.map(h=>({id:h.id,name:h.name,file:houseFile(h),updatedAt:+h.updatedAt||0,deleted:!!h.deleted,count:S.accounts.filter(a=>a.houseId===h.id&&!a.deleted).length}));
+}
+function unionMeta(remote){
+  const map=new Map();
+  ((remote&&remote.houses)||[]).forEach(h=>{if(h&&h.id)map.set(h.id,Object.assign({},h));});
+  metaFromLocal().forEach(h=>{
+    const r=map.get(h.id);
+    if(!r){map.set(h.id,h);return;}
+    const lu=+h.updatedAt||0,ru=+r.updatedAt||0;
+    map.set(h.id,Object.assign({},r,h,{file:r.file||h.file,updatedAt:Math.max(lu,ru),deleted:lu>=ru?h.deleted:r.deleted,count:Math.max(h.count||0,r.count||0)}));
+  });
+  return [...map.values()];
+}
+async function syncNow(manual,repair){
   const s=S.sync;
   if(!s.enabled||RT.busy)return;
   if(!cfgOk()){RT.status='setup';renderSync();if(manual)toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}
-  RT.busy=true;renderSync();
+  RT.busy=true;RT.done=0;RT.total=0;RT.phase='Связь с GitHub…';renderSync();
+  const diag={at:Date.now(),houses:[],errors:[],localHouses:LH().length,remoteHouses:0,partial:false,pulled:0,pushed:0};
+  logSync((repair?'ПОЧИНКА':'синхронизация')+' начата');
   try{
-    const meta=await ghGet('meta.json');
-    let changed=false;
-    if(meta&&meta.houses){
-      for(const hm of meta.houses){
-        const data=await ghGet(hm.file);if(!data)continue;
-        if(data.house){const l=H(data.house.id);
-          if(!l){S.houses.push(Object.assign({},data.house,{dirty:false}));changed=true;}
-          else if((+data.house.updatedAt||0)>=l.updatedAt&&!l.dirty){Object.assign(l,data.house,{dirty:false});changed=true;}}
-        changed=mergeInto(S.accounts,data.accounts)||changed;
-      }
+    let meta=null;
+    try{meta=await ghGet('meta.json');}
+    catch(e){diag.errors.push('meta.json: '+(e.message||e));logSync('meta.json недоступен: '+(e.message||e));}
+    const union=unionMeta(meta);
+    RT.total=union.length+1;RT.phase='Загрузка домов';renderSync();
+    const remoteOk=new Set();
+    for(const hm of union){
+      const local=H(hm.id);
+      const rec={id:hm.id,name:(local&&local.name)||hm.name||'—',local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:null,state:'ok'};
+      try{
+        const data=await ghGet(hm.file||('houses/'+hm.id+'.json'));
+        if(data){
+          remoteOk.add(hm.id);
+          rec.remote=(data.accounts||[]).filter(a=>!a.deleted).length;
+          if(data.house){
+            const l=H(data.house.id);
+            if(!l){S.houses.push(Object.assign({},data.house,{dirty:false}));}
+            else if((+data.house.updatedAt||0)>=(+l.updatedAt||0)&&!l.dirty)Object.assign(l,data.house,{dirty:false});
+          }
+          if(mergeList(S.accounts,data.accounts))diag.pulled++;
+        }else{rec.state='missing';}
+      }catch(e){rec.state='error';diag.errors.push(rec.name+': '+(e.message||e));logSync('не прочитан '+rec.name+' — '+(e.message||e));}
+      diag.houses.push(rec);
+      RT.done++;renderSync();
+      await sleep(120);
     }
-    const rq=await ghGet('requests.json');
-    if(rq&&rq.records)changed=mergeInto(S.records,rq.records)||changed;
+    try{
+      const rq=await ghGet('requests.json');
+      if(rq&&rq.records)mergeList(S.records,rq.records);
+    }catch(e){diag.errors.push('requests.json: '+(e.message||e));}
+    RT.done++;RT.phase='Отправка изменений';renderSync();
     S.accounts.forEach(hayA);S.records.forEach(hayR);
-    const dirtyH=new Set();
-    S.accounts.forEach(a=>{if(a.dirty&&a.houseId)dirtyH.add(a.houseId);});
-    S.houses.forEach(h=>{if(h.dirty)dirtyH.add(h.id);});
-    for(const hid of dirtyH){
-      const h=H(hid);if(!h)continue;
-      if(!h.file)h.file='houses/'+hid+'.json';
-      await ghPut(h.file,{house:Object.assign({},h),accounts:S.accounts.filter(a=>a.houseId===hid).map(a=>{const c={...a};delete c._h;return c;})});
-      S.accounts.forEach(a=>{if(a.houseId===hid)a.dirty=false;});
-      h.dirty=false;
+    const need=new Set();
+    S.accounts.forEach(a=>{if(a.dirty&&a.houseId)need.add(a.houseId);});
+    S.houses.forEach(h=>{if(h.dirty)need.add(h.id);});
+    S.houses.forEach(h=>{if(!h.deleted&&!remoteOk.has(h.id))need.add(h.id);});
+    diag.houses.forEach(r=>{
+      if(r.state==='missing'&&!need.has(r.id))need.add(r.id);
+      if(r.remote!==null&&r.local>r.remote&&S.accounts.some(a=>a.houseId===r.id&&!a.deleted))need.add(r.id);
+    });
+    if(repair)S.houses.forEach(h=>need.add(h.id));
+    RT.total+=need.size;renderSync();
+    for(const hid of need){
+      const h=H(hid);if(!h){RT.done++;continue;}
+      const path=houseFile(h);
+      try{
+        await ghPut(path,{house:Object.assign({},h),accounts:S.accounts.filter(a=>a.houseId===hid).map(strip)});
+        S.accounts.forEach(a=>{if(a.houseId===hid)a.dirty=false;});
+        h.dirty=false;h.file=path;diag.pushed++;
+        logSync('отправлен '+h.name+' ('+S.accounts.filter(a=>a.houseId===hid&&!a.deleted).length+' счетов)');
+      }catch(e){diag.errors.push(h.name+' (запись): '+(e.message||e));logSync('ОШИБКА записи '+h.name+' — '+(e.message||e));}
+      RT.done++;renderSync();
+      await sleep(420);
     }
-    if(dirtyH.size||!meta)await ghPut('meta.json',{app:'remjournal',version:6,updatedAt:Date.now(),houses:LH().map(h=>({id:h.id,name:h.name,file:h.file||('houses/'+h.id+'.json'),updatedAt:h.updatedAt}))});
-    if(S.records.some(r=>r.dirty)||!rq){await ghPut('requests.json',{records:S.records.map(r=>{const c={...r};delete c._h;return c;})});S.records.forEach(r=>r.dirty=false);}
-    s.last=Date.now();s.fails=0;RT.status='ok';save();renderAll();
-    if(manual)toast('Синхронизировано с GitHub',{type:'success'});
+    if(S.records.some(r=>r.dirty)||!(await (async()=>{try{return S.sync.shas['requests.json'];}catch(e){return '';}})())){
+      try{await ghPut('requests.json',{records:S.records.map(strip)});S.records.forEach(r=>r.dirty=false);logSync('заявки отправлены');}
+      catch(e){diag.errors.push('Заявки (запись): '+(e.message||e));}
+    }
+    const finalMeta=unionMeta(meta);
+    try{await ghPut('meta.json',{app:'remjournal',version:7,updatedAt:Date.now(),houses:finalMeta});logSync('meta.json обновлён: '+finalMeta.filter(h=>!h.deleted).length+' домов');}
+    catch(e){diag.errors.push('meta.json (запись): '+(e.message||e));}
+    let verify=[];
+    try{const m2=await ghGet('meta.json');verify=(m2&&m2.houses)||[];}catch(e){}
+    const okIds=new Set();
+    for(const hm of finalMeta.filter(x=>!x.deleted)){
+      if(repair||!remoteOk.has(hm.id)){
+        try{const d=await ghGet(hm.file);if(d){okIds.add(hm.id);const rr=diag.houses.find(x=>x.id===hm.id);if(rr){rr.remote=(d.accounts||[]).filter(a=>!a.deleted).length;rr.state='ok';}}}
+        catch(e){}
+      }else okIds.add(hm.id);
+    }
+    diag.remoteHouses=finalMeta.filter(h=>!h.deleted&&okIds.has(h.id)).length;
+    diag.localHouses=LH().length;
+    diag.partial=diag.remoteHouses<diag.localHouses||diag.errors.length>0;
+    s.diag=diag;s.last=Date.now();s.fails=diag.errors.length?s.fails+1:0;
+    RT.status=diag.partial?'warn':'ok';
+    save();renderAll();
+    logSync('готово · в облаке '+diag.remoteHouses+'/'+diag.localHouses+' домов, ошибок '+diag.errors.length);
+    if(manual){
+      if(diag.partial)toast('Синхронизация неполная: '+diag.remoteHouses+' из '+diag.localHouses+' домов. Нажмите «Досинхронизировать».',{type:'error',dur:8000});
+      else toast('Синхронизировано полностью: '+diag.localHouses+' '+pl(diag.localHouses,'дом','дома','домов')+', '+LA().length+' счетов',{type:'success',dur:5000});
+    }
+    if(diag.partial)setTimeout(()=>{if(S.sync.enabled&&!RT.busy&&!document.hidden)syncNow(false,false);},12000);
   }catch(e){
-    s.fails=(s.fails||0)+1;RT.status=s.fails>=3?'err':'ok';
-    if(manual||s.fails===3){
+    s.fails=(s.fails||0)+1;RT.status='err';
+    diag.errors.push('Общий сбой: '+(e.message||e));diag.partial=true;
+    s.diag=diag;save();
+    logSync('СБОЙ: '+(e.message||e));
+    if(manual){
       let m='Связь с GitHub не удалась — повторим автоматически';
       if(e.status===401||e.status===403)m='Нет доступа: проверьте токен и права Contents: Read and write';
       else if(e.status===404)m='Репозиторий не найден: проверьте владельца, имя и ветку';
-      toast(m,{type:'error',dur:6000});snd('err');}
-    save();
-  }finally{RT.busy=false;renderSync();}
+      toast(m,{type:'error',dur:7000});snd('err');
+    }
+  }finally{RT.busy=false;RT.phase='';RT.done=0;RT.total=0;renderSync();}
 }
-const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false);},1800);
+const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false,false);},2000);
+function syncReportHTML(){
+  const d=S.sync.diag;
+  if(!S.sync.enabled)return '<div class="note">Синхронизация выключена — данные только на этом устройстве.</div>';
+  if(!d)return '<div class="note">Ещё не синхронизировано. Нажмите «Синхронизировать».</div>';
+  const rows=d.houses||[];
+  return '<div class="note '+(d.partial?'err':'ok')+'" style="margin-top:0">'+(d.partial?'<b>Синхронизация неполная.</b> ':'<b>Всё синхронизировано.</b> ')
+   +'Домов локально: <b>'+d.localHouses+'</b> · в облаке: <b>'+d.remoteHouses+'</b> · отправлено за проход: <b>'+d.pushed+'</b> · '+fDT(d.at)+'</div>'
+   +'<div class="prev"><table><thead><tr><th>Дом</th><th>На устройстве</th><th>В облаке</th><th>Статус</th></tr></thead><tbody>'
+   +(rows.length?rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td class="n">'+r.local+'</td><td class="n">'+(r.remote===null?'—':r.remote)+'</td><td>'
+     +(r.state==='missing'?'<span class="badge deb">нет файла</span>':r.state==='error'?'<span class="badge deb">ошибка</span>':(r.remote!==null&&r.local>r.remote?'<span class="badge warn">не догружен</span>':'<span class="badge ok">ок</span>'))+'</td></tr>').join('')
+     :'<tr><td colspan="4" style="color:var(--ink3)">Нет данных</td></tr>')
+   +'</tbody></table></div>'
+   +(d.errors&&d.errors.length?'<div class="note err"><b>Ошибки ('+d.errors.length+'):</b><br>'+d.errors.map(esc).join('<br>')+'</div>':'');
+}
 function openSync(){
   const s=S.sync;
-  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Данные лежат в приватном репозитории: <b style="color:var(--navy-800)">отдельный файл на каждый дом</b>. Оба телефона подключаются к одному репозиторию по токену.</p>'
+  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Каждый дом — отдельный файл в приватном репозитории, <span class="mono">meta.json</span> хранит <b style="color:var(--navy-800)">объединённый</b> список домов, поэтому второе устройство не может «стереть» дома первого.</p>'
   +'<div class="fs">Подключение</div>'
   +'<div class="fr"><div class="fg"><label class="fl">Владелец (логин)</label><input class="fi mono" data-f="owner" data-af value="'+esc(s.owner)+'" placeholder="вашлогин" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Репозиторий</label><input class="fi mono" data-f="repo" value="'+esc(s.repo)+'" placeholder="journal-data" autocomplete="off" spellcheck="false"></div></div>'
   +'<div class="fg"><label class="fl">Ветка</label><input class="fi mono" data-f="branch" value="'+esc(s.branch||'main')+'" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Токен (fine-grained, Contents: Read and write)</label><div class="kw"><input class="fi mono" data-f="token" type="password" value="'+esc(s.token)+'" placeholder="github_pat_…" autocomplete="off" spellcheck="false"><button type="button" class="ib" data-f="eye" aria-label="Показать токен">'+ic('eye','ic sm')+'</button></div></div>'
-  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">каждые 30 секунд и сразу после изменений</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
+  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">каждые 20 секунд, при неполной — повтор через 12 с</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
   +'<div class="sstat"><span class="lamp" id="modLamp"></span><span id="syncTxt">—</span></div>'
-  +'<div class="note">Репозиторий: <b id="gLabel" class="mono">—</b><br>Структура: <span class="mono">meta.json</span>, <span class="mono">houses/&lt;дом&gt;.json</span>, <span class="mono">requests.json</span></div>'
+  +'<div class="note">Репозиторий: <b id="gLabel" class="mono">—</b></div>'
+  +'<div class="fs">Состояние по домам</div><div id="syncRep">'+syncReportHTML()+'</div>'
+  +'<div class="fs">Журнал обмена</div><div class="log" id="syncLog">'+esc((s.log||[]).join('\n')||'пусто')+'</div>'
   +'<details class="setup"><summary>Как настроить (≈5 минут)</summary><ol>'
   +'<li>github.com → Sign up (почта, без карты).</li>'
   +'<li>New repository → <span class="mono">journal-data</span> → <b>Private</b> → Add a README → Create.</li>'
   +'<li>Аватар → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate → Only select repositories → <span class="mono">journal-data</span> → Permissions → <b>Contents: Read and write</b> → Generate.</li>'
   +'<li>Вставьте логин, репозиторий, ветку и токен на обоих телефонах → Сохранить → Синхронизировать.</li>'
-  +'<li>Файлы домов создадутся автоматически при первой синхронизации.</li></ol></details>';
-  dialog({title:'Синхронизация · GitHub',icon:'cloud',width:620,body:body,
-   footer:'<button type="button" class="btn btn-g" data-f="off">Отключить</button><button type="button" class="btn btn-n" data-f="run">'+ic('cloud','ic sm')+'Синхронизировать</button><button type="button" class="btn btn-p" data-f="save">Сохранить</button>',
+  +'<li>Если домов пришло меньше — нажмите «Проверить и починить»: недостающие файлы будут догружены.</li></ol></details>';
+  dialog({title:'Синхронизация · GitHub',icon:'cloud',width:760,body:body,
+   footer:'<button type="button" class="btn btn-g" data-f="off">Отключить</button><button type="button" class="btn btn-n" data-f="repair">'+ic('tool','ic sm')+'Проверить и починить</button><button type="button" class="btn btn-n" data-f="run">'+ic('refresh','ic sm')+'Синхронизировать</button><button type="button" class="btn btn-p" data-f="save">Сохранить</button>',
    mount:function(root,q){
      const F=n=>q('[data-f="'+n+'"]');
-     const read=()=>{S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;save();renderSync();};
+     const read=()=>{S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;S.sync.shas={};save();renderSync();};
      F('eye').addEventListener('click',()=>{const i=F('token');i.type=i.type==='password'?'text':'password';});
-     q('[data-f="save"]').addEventListener('click',guard(()=>{read();toast('Настройки сохранены',{type:'success'});if(S.sync.enabled&&cfgOk())syncNow(true);}));
-     q('[data-f="run"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}if(!S.sync.enabled){toast('Включите автосинхронизацию',{type:'error'});return;}syncNow(true);}));
-     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',shas:{},enabled:false,fails:0});F('on').checked=false;F('token').value='';RT.status='off';save();renderSync();toast('GitHub отключён, токен удалён с устройства');}));
+     q('[data-f="save"]').addEventListener('click',guard(()=>{read();toast('Настройки сохранены',{type:'success'});if(S.sync.enabled&&cfgOk())syncNow(true,false);}));
+     q('[data-f="run"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}if(!S.sync.enabled){toast('Включите автосинхронизацию',{type:'error'});return;}syncNow(true,false);}));
+     q('[data-f="repair"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}S.sync.enabled=true;F('on').checked=true;save();toast('Перезаписываю все дома в облако…',{dur:5000});syncNow(true,true);}));
+     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',shas:{},enabled:false,fails:0,diag:null});F('on').checked=false;F('token').value='';RT.status='off';save();renderAll();toast('GitHub отключён, токен удалён с устройства');}));
      renderSync();
    }});
 }
@@ -1881,7 +2028,7 @@ function openIph(){
     +'<div class="step"><span>Разместите <span class="mono">index.html</span> на <b>GitHub Pages</b>: репозиторий приложения → Settings → Pages → branch main.</span></div>'
     +'<div class="step"><span>Откройте ссылку в <b>Safari</b> на iPhone и в Chrome на Android.</span></div>'
     +'<div class="step"><span>iPhone: <b>Поделиться → «На экран “Домой”»</b>. Android: меню → «Добавить на главный экран».</span></div>'
-    +'<div class="step"><span>Импортируйте Excel на одном устройстве — на втором данные появятся после синхронизации.</span></div></div>'
+    +'<div class="step"><span>На обоих укажите одинаковые владельца, репозиторий, ветку и токен. Если домов пришло меньше — «Проверить и починить».</span></div></div>'
     +'<div class="note"><b>Excel остаётся источником истины:</b> приложение не начисляет и не пересчитывает.</div>',
    footer:'<button type="button" class="btn btn-g" data-f="x">Понятно</button><button type="button" class="btn btn-p" data-f="s">'+ic('cloud','ic sm')+'Настроить облако</button>',
    mount:function(root,q,close){q('[data-f="x"]').addEventListener('click',close);q('[data-f="s"]').addEventListener('click',()=>{close();openSync();});}});
@@ -1965,6 +2112,8 @@ function bind(){
   $('#demoPurge').onclick=guard(()=>purgeDemo(false));
   $('#demoHide').onclick=guard(()=>{S.prefs.hideDemo=!S.prefs.hideDemo;UI.sel.clear();UI.page=60;save();renderAll({anim:true});snd('tick');});
   $('#saveViewBtn').onclick=guard(()=>{closeSide();openSaveView();});
+  $('#syncOpen').onclick=guard(openSync);
+  $('#syncFix').onclick=guard(()=>{if(!cfgOk()){openSync();return;}S.sync.enabled=true;save();toast('Догружаю недостающие дома в облако…',{dur:5000});syncNow(true,true);});
   $('#stats').addEventListener('click',guard(e=>{
     const t=e.target.closest('[data-stat]');if(!t)return;
     if(t.dataset.stat==='debt'){openDebt();snd('tick');}
@@ -2055,7 +2204,7 @@ function bind(){
     const r=R(UI.did);if(!r)return;
     if(act==='copy')copyTxt(r.ls||'');
     else if(act==='edit'){closeLayer($('#drawer'));openReq(r.id);}
-    else if(act==='dup'){const nid=uid();const c=Object.assign({},r,{id:nid,done:false,demo:false,createdAt:Date.now(),updatedAt:Date.now(),order:minOrder()-10,dirty:true});delete c._h;hayR(c);S.records.push(c);closeLayer($('#drawer'));commit({flash:nid});snd('save');toast('Заявка продублирована',{type:'success'});}
+    else if(act==='dup'){const nid=uid();const c=Object.assign({},strip(r),{id:nid,done:false,demo:false,createdAt:Date.now(),updatedAt:Date.now(),order:minOrder()-10,dirty:true});hayR(c);S.records.push(c);closeLayer($('#drawer'));commit({flash:nid});snd('save');toast('Заявка продублирована',{type:'success'});}
     else if(act==='done'){r.done=!r.done;touch(r);commit({flash:r.id});snd(r.done?'done':'tick');}
     else if(act==='up')moveReq(r.id,-1);
     else if(act==='down')moveReq(r.id,1);
@@ -2063,7 +2212,7 @@ function bind(){
     else if(act==='del'){if(b.classList.contains('armed'))delRequests([r.id]);
       else{b.classList.add('armed');b.innerHTML=ic('alert','ic sm')+'Точно удалить? Ещё раз';setTimeout(()=>{if(b.isConnected){b.classList.remove('armed');b.innerHTML=ic('trash','ic sm')+'Удалить заявку';}},3200);}}
   }));
-  $('#ov').addEventListener('click',guard(()=>{if(Layers.length)closeTop();else{ $('#ov').classList.remove('open');$('#ov').hidden=true;document.documentElement.classList.remove('lock');}}));
+  $('#ov').addEventListener('click',guard(()=>{if(Layers.length)closeTop();else{$('#ov').classList.remove('open');$('#ov').hidden=true;document.documentElement.classList.remove('lock');}}));
   document.addEventListener('keydown',guard(e=>{
     if(e.key==='Escape'&&Layers.length){e.preventDefault();closeTop();return;}
     if(e.key==='Tab'&&Layers.length){
@@ -2078,12 +2227,13 @@ function bind(){
     if(e.key==='/'){e.preventDefault();$('#q').focus();}
     else if(e.key==='i'||e.key==='ш'){e.preventDefault();openImport();}
     else if(e.key==='n'||e.key==='т'){e.preventDefault();openReq();}
+    else if(e.key==='s'||e.key==='ы'){e.preventDefault();openSync();}
     else if(e.key==='1'){S.sec='acc';UI.sel.clear();UI.page=60;syncUI();save();renderAll({anim:true});}
     else if(e.key==='2'){S.sec='houses';UI.sel.clear();syncUI();save();renderAll({anim:true});}
     else if(e.key==='3'){S.sec='req';UI.sel.clear();UI.page=60;syncUI();save();renderAll({anim:true});}
   }));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.last>30000)syncNow(false);});
-  setInterval(()=>{if(S.sync.enabled&&!document.hidden&&!RT.busy)syncNow(false);},30000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.last>20000)syncNow(false,false);});
+  setInterval(()=>{if(S.sync.enabled&&!document.hidden&&!RT.busy)syncNow(false,false);},20000);
   let lastY=0;
   window.addEventListener('scroll',()=>{const y=scrollY;if(y<lastY)return;lastY=y;
     if($('#more').hidden)return;
@@ -2117,7 +2267,7 @@ function init(){
   sndUI();bind();syncUI();renderAll({anim:true});appIcon();
   if(!LA().length&&!LR().length)setTimeout(()=>toast('Журнал пуст. Нажмите «Импорт Excel» и загрузите файлы по домам.',{dur:7000}),600);
   else if(demoCount())setTimeout(()=>toast('В журнале есть демо-данные — они помечены и удаляются одной кнопкой сверху.',{dur:7000}),600);
-  if(S.sync.enabled&&cfgOk())syncNow(false);
+  if(S.sync.enabled&&cfgOk())setTimeout(()=>syncNow(false,false),800);
 }
 try{init();}catch(e){reportError(e);}
 })();
