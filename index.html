@@ -2,8 +2,8 @@
 <!--
   РЕМЖУРНАЛ · Абоненты (домофон) + Заявки
   Excel «Начисления <улица> <дом> <месяц> <год>.xlsx» → справочник лицевых счетов.
-  Синхронизация GitHub: файл на дом + meta.json (объединение, а не перезапись),
-  повторы при сбоях, докачка недостающих домов, диагностика и починка.
+  Синхронизация GitHub: файл на дом + meta.json с сигнатурой (без лишних записей),
+  запись только при реальном изменении, свежий sha перед каждым PUT, без шторма конфликтов.
 -->
 <html lang="ru">
 <head>
@@ -172,6 +172,8 @@ select.ctl:hover{border-color:var(--navy-600)}
 #demoBar .bi{color:#5a2fd0;border-color:#d3c4ff}
 #syncWarn{background:linear-gradient(120deg,var(--amber-s),var(--red-s));border:1.5px solid #f0c98a;color:var(--amber-d)}
 #syncWarn .bi{color:var(--amber-d);border-color:#f0c98a}
+#dataWarn{background:linear-gradient(120deg,var(--magenta-s),var(--violet-s));border:1.5px solid #f5c2df;color:#8c1a5c}
+#dataWarn .bi{color:var(--magenta);border-color:#f5c2df}
 #stats{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:16px 0 4px}
 .tile{position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 15px 12px;box-shadow:var(--sh);text-align:left;width:100%;font:inherit;display:block}
 .tile::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--tc,var(--amber))}
@@ -241,6 +243,7 @@ body.dragging{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .tag.on{background:var(--green-s);border-color:#b9e6cd;color:var(--green-d)}
 .tag.nc{background:var(--amber-s);border-color:#f0c98a;color:var(--amber-d)}
 .tag.demo{background:var(--violet-s);border-color:#d3c4ff;color:#5a2fd0;font-weight:700}
+.tag.fix{background:var(--magenta-s);border-color:#f5c2df;color:#8c1a5c;font-weight:700}
 .tel{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:12px;color:var(--cyan-d);text-decoration:none;border-radius:6px;padding:2px 4px}
 .tel:hover{background:var(--cyan-s);text-decoration:underline}
 .desc{font-size:13px;color:var(--ink2);line-height:1.45;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
@@ -314,7 +317,7 @@ body.hasbulk #fab{bottom:calc(92px + var(--sb))}
 .toast.ok .ic{color:#4ade80}.toast.err .ic{color:#ff9aa0}
 .toast span{flex:1;line-height:1.42}
 .ub{color:var(--amber);font-weight:700;font-size:12.5px;padding:6px 10px;border-radius:9px;border:1px solid rgba(255,159,28,.5);white-space:nowrap}
-.ub:hover{background:rgba(255,259,28,.15)}
+.ub:hover{background:rgba(255,159,28,.15)}
 .toast .tbar{position:absolute;left:0;bottom:0;height:2.5px;background:linear-gradient(90deg,var(--amber),var(--cyan));width:100%;animation-name:brun;animation-timing-function:linear;animation-fill-mode:forwards}
 @keyframes brun{from{width:100%}to{width:0}}
 #ov{position:fixed;inset:0;background:rgba(11,28,46,.52);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);z-index:90;opacity:0;transition:opacity .22s}
@@ -423,6 +426,7 @@ textarea.fi{height:auto;min-height:78px;padding:11px 13px;resize:vertical;line-h
 .prev td.pos{color:var(--green-d);font-family:var(--mono)}
 .prev td.n{font-family:var(--mono);font-weight:700;color:var(--navy-800)}
 .prev td.x{color:var(--red-d);font-weight:700;text-align:center}
+.prev td.w{color:#8c1a5c;font-weight:700}
 .rep{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
 .rep div{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:10px;text-align:center}
 .rep b{display:block;font-family:var(--disp);font-size:19px;color:var(--navy-800)}
@@ -605,6 +609,12 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
   <button class="btn btn-g sm" id="syncOpen">Подробно</button>
  </div>
 
+ <div class="bar" id="dataWarn" hidden>
+  <span class="bi"><svg class="ic"><use href="#i-tool"/></svg></span>
+  <span class="bt"><b>Найдены подозрительные тарифы</b><span id="dataWarnTxt"></span></span>
+  <button class="btn btn-n sm" id="dataOpen">Проверить</button>
+ </div>
+
  <div class="bar" id="demoBar" hidden>
   <span class="bi"><svg class="ic"><use href="#i-flask"/></svg></span>
   <span class="bt"><b>В журнале демонстрационные данные</b><span id="demoTxt"></span></span>
@@ -700,7 +710,7 @@ let S={sec:'acc',accounts:[],houses:[],records:[],views:[],
  fReq:{status:'all',payment:'all',date:'all',deb:false},
  qAcc:'',qReq:'',qHouse:'',
  prefs:{sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},
- sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[]}};
+ sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[],metaSig:'',reqSig:''}};
 const UI={sel:new Set(),page:60,dk:null,did:null,flash:null,anim:true,refocus:null,noClick:0,warned:false};
 const RT={busy:false,status:'off',phase:'',done:0,total:0};
 const LA=()=>S.accounts.filter(a=>!a.deleted);
@@ -723,14 +733,15 @@ const demoCount=()=>LA().filter(a=>a.demo).length;
 const vis=o=>!(S.prefs.hideDemo&&o.demo);
 const curPeriod=()=>{const a=LA().filter(x=>!x.demo)[0]||LA()[0];if(a&&a.period)return a.period;const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1);};
 const houseFile=h=>h.file||('houses/'+h.id+'.json');
+const badTariffs=()=>LA().filter(a=>a.tariffFix);
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{accounts:S.accounts.map(strip),records:S.records.map(strip),sync:Object.assign({},S.sync,{log:(S.sync.log||[]).slice(-60)})})));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{accounts:S.accounts.map(strip),records:S.records.map(strip),sync:Object.assign({},S.sync,{log:(S.sync.log||[]).slice(-40)})})));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
 function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return false;const s=JSON.parse(raw);if(!s||!Array.isArray(s.accounts))return false;
  S=Object.assign({},S,s);
  S.prefs=Object.assign({sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},s.prefs||{});
  S.fAcc=Object.assign({deb:false,house:'all',off:false,nc:false,pos:false},s.fAcc||{});
  S.fReq=Object.assign({status:'all',payment:'all',date:'all',deb:false},s.fReq||{});
- S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[]},s.sync||{});
+ S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[],metaSig:'',reqSig:''},s.sync||{});
  S.houses=Array.isArray(s.houses)?s.houses:[];S.records=Array.isArray(s.records)?s.records:[];S.views=Array.isArray(s.views)?s.views:[];
  if(!['acc','houses','req'].includes(S.sec))S.sec='acc';
  S.accounts.forEach(a=>{a.dirty=!!a.dirty;a.deleted=!!a.deleted;if(a.manualDeb===undefined)a.manualDeb=null;});
@@ -938,7 +949,7 @@ function accRow(a,i,an){
   const open=LR().filter(r=>r.accountId===a.id&&!r.done&&vis(r)).length;
   return '<article class="row '+(d?'deb':(a.balance>0?'pos':'zero'))+(sel?' sel':'')+(an?' anim':'')+(UI.flash===a.id?' flash':'')+'"'+(an?' style="animation-delay:'+Math.min(i,10)*26+'ms"':'')+' data-id="'+a.id+'" data-k="acc" tabindex="0" role="button">'
    +'<div class="tools"><input type="checkbox" data-act="sel" '+(sel?'checked':'')+' aria-label="Выбрать счёт"></div>'
-   +'<div class="rm"><div class="l1"><span class="num">'+esc(a.ls)+'</span><span class="flat">кв. '+esc(a.flat||'—')+'</span>'+(d?'<span class="badge deb">'+ic('alert','ic sm')+'должник</span>':'')+(a.manualDeb!==null&&a.manualDeb!==undefined?'<span class="badge man">вручную</span>':'')+(a.demo?'<span class="tag demo">демо</span>':'')+'</div>'
+   +'<div class="rm"><div class="l1"><span class="num">'+esc(a.ls)+'</span><span class="flat">кв. '+esc(a.flat||'—')+'</span>'+(d?'<span class="badge deb">'+ic('alert','ic sm')+'должник</span>':'')+(a.manualDeb!==null&&a.manualDeb!==undefined?'<span class="badge man">вручную</span>':'')+(a.tariffFix?'<span class="tag fix">тариф исправлен</span>':'')+(a.demo?'<span class="tag demo">демо</span>':'')+'</div>'
    +'<div class="l2">'+ic('home','ic sm')+'<span>'+esc(hFull(a)||'дом не указан')+(a.entrance?', под. '+esc(a.entrance):'')+'</span>'
    +(a.tariff?'<span class="tag tar">'+num(a.tariff)+' ₽/мес</span>':'')
    +(a.off?'<span class="tag off">отключена</span>':'')
@@ -978,6 +989,7 @@ function houseCard(h){
   const per=(as[0]&&as[0].period)||h.period;
   const dg2=S.sync.diag&&S.sync.diag.houses?S.sync.diag.houses.find(x=>x.id===h.id):null;
   const cloud=!S.sync.enabled?'':dg2?(dg2.remote===null?'<span class="tag off">нет в облаке</span>':'<span class="tag on">в облаке '+dg2.remote+'</span>'):'';
+  const fixed=as.filter(a=>a.tariffFix).length;
   return '<article class="hcard" data-hid="'+h.id+'" tabindex="0" role="button">'
    +'<h4>'+esc(h.street)+(h.num?', '+esc(h.num):'')+(h.demo?' <span class="tag demo">демо</span>':'')+'</h4><div class="hs">'+periodLabel(per)+' · '+esc(h.source||'файл не указан')+'</div>'
    +'<div class="hstats"><div class="hstat"><b>'+as.length+'</b><span>лицевых счетов</span></div>'
@@ -985,7 +997,7 @@ function houseCard(h){
    +'<div class="hstat d"><b>'+num(debt)+' ₽</b><span>общий долг</span></div>'
    +'<div class="hstat"><b>'+open+'</b><span>заявок в работе</span></div></div>'
    +'<div class="hbar"><i style="width:'+(as.length?dn/as.length*100:0)+'%;background:linear-gradient(90deg,#f0555f,var(--red))"></i><i style="width:'+(as.length?pos/as.length*100:0)+'%;background:linear-gradient(90deg,#1cb56b,var(--green))"></i></div>'
-   +'<div class="hs" style="margin-top:8px;display:flex;gap:6px;align-items:center">Тариф '+(tmin?num(tmin)+(tmax!==tmin?'–'+num(tmax):'')+' ₽/мес':'не задан')+cloud+'</div>'
+   +'<div class="hs" style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">Тариф '+(tmin?num(tmin)+(tmax!==tmin?'–'+num(tmax):'')+' ₽/мес':'не задан')+cloud+(fixed?'<span class="tag fix">исправлено '+fixed+'</span>':'')+'</div>'
    +'<div class="hacts"><button class="btn btn-n sm" data-hact="open">'+ic('wallet','ic sm')+'Счета</button>'
    +'<button class="btn btn-d sm" data-hact="deb">'+ic('alert','ic sm')+'Должники</button>'
    +'<button class="btn btn-g sm" data-hact="csv">'+ic('dl','ic sm')+'CSV</button>'
@@ -1032,6 +1044,11 @@ function renderDemoBar(){
   bar.hidden=n===0;if(!n)return;
   $('#demoTxt').textContent='Это '+n+' '+pl(n,'вымышленный счёт','вымышленных счёта','вымышленных счетов')+' для показа интерфейса — не из ваших файлов.';
   $('#demoHide').innerHTML=ic(S.prefs.hideDemo?'eye':'eyeoff','ic sm')+(S.prefs.hideDemo?'Показать демо':'Скрыть демо');
+}
+function renderDataWarn(){
+  const bad=badTariffs(),bar=$('#dataWarn');
+  bar.hidden=bad.length===0;
+  if(bad.length)$('#dataWarnTxt').textContent='У '+bad.length+' '+pl(bad.length,'счёта','счетов','счетов')+' тариф в файле выглядел недостоверно и заменён на типичный для дома. Исходное значение сохранено в карточке.';
 }
 function renderStats(){
   const box=$('#stats');
@@ -1146,7 +1163,7 @@ function syncText(){
   const s=S.sync,d=s.diag;
   if(!cfgOk())return 'Заполните владельца, репозиторий и токен';
   if(!s.enabled)return 'Синхронизация выключена';
-  if(RT.busy)return RT.phase+' '+(RT.total?RT.done+'/'+RT.total:'');
+  if(RT.busy)return RT.phase+(RT.total?' '+RT.done+'/'+RT.total:'');
   if(d&&d.partial)return 'Неполно: домов в облаке '+d.remoteHouses+' из '+d.localHouses;
   if(s.fails>=2)return 'Ошибка связи — повторяем';
   if(s.last)return 'Синхр. в '+fDT(s.last).slice(-5);
@@ -1161,15 +1178,15 @@ function renderSync(){
   const gl=$('#gLabel');if(gl)gl.textContent=(S.sync.owner&&S.sync.repo)?S.sync.owner+'/'+S.sync.repo:'—';
   $('#sbar').hidden=!RT.busy;
   const d=S.sync.diag,w=$('#syncWarn');
-  const bad=S.sync.enabled&&d&&(d.partial||(d.errors&&d.errors.length));
+  const bad=S.sync.enabled&&d&&d.partial;
   w.hidden=!bad;
   if(bad){
     const miss=(d.houses||[]).filter(x=>x.remote===null).map(x=>x.name);
-    $('#syncWarnTxt').textContent='В облаке '+(d.remoteHouses||0)+' из '+(d.localHouses||0)+' домов'+(miss.length?' · нет файлов: '+miss.join(', '):'')+(d.errors&&d.errors.length?' · ошибок: '+d.errors.length:'')+'. Данные не потеряны — нажмите «Досинхронизировать».';
+    $('#syncWarnTxt').textContent='В облаке '+(d.remoteHouses||0)+' из '+(d.localHouses||0)+' домов'+(miss.length?' · нет файлов: '+miss.join(', '):'')+'. Данные не потеряны — нажмите «Досинхронизировать».';
   }
   const na=LA().filter(vis).length,nh=LH().filter(vis).length,nr=LR().filter(vis).length;
   const pend=S.accounts.filter(a=>a.dirty).length+S.records.filter(r=>r.dirty).length+S.houses.filter(h=>h.dirty).length;
-  $('#snote').innerHTML='v7.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(S.sync.enabled?'<br>GitHub · к отправке '+pend:'<br>данные только на этом устройстве');
+  $('#snote').innerHTML='v8.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(S.sync.enabled?'<br>GitHub · к отправке '+pend:'<br>данные только на этом устройстве');
 }
 function syncUI(){
   $$('.stab,.tt').forEach(b=>b.classList.toggle('on',b.dataset.sec===S.sec));
@@ -1196,7 +1213,7 @@ function renderAll(o){
   o=o||{};
   if(o.anim)UI.anim=true;
   if(o.flash)UI.flash=o.flash;
-  syncUI();renderDemoBar();renderNav();renderStats();renderChart();renderChips();renderList();renderBulk();renderSync();
+  syncUI();renderDemoBar();renderDataWarn();renderNav();renderStats();renderChart();renderChips();renderList();renderBulk();renderSync();
   if(UI.did&&Layers.some(l=>l.root===$('#drawer')))renderDrawer(UI.dk,UI.did,true);
   const sr=$('#syncRep');if(sr)sr.innerHTML=syncReportHTML();
 }
@@ -1217,6 +1234,7 @@ function renderDrawer(k,id,keep){
     $('#dBody').innerHTML='<div class="hero"><div class="hl">Баланс · '+periodLabel(a.period)+'</div><div class="hv '+cls+'">'+signed(a.balance)+'</div>'
      +'<div class="hs">'+(d?'<span class="badge deb">'+ic('alert','ic sm')+'должник (X)</span>':'<span class="badge ok">'+ic('check','ic sm')+'без долга</span>')+(a.manualDeb!==null&&a.manualDeb!==undefined?'<span class="badge man">пометка вручную</span>':'')+(a.tariff?'<span>тариф '+num(a.tariff)+' ₽/мес</span>':'')+'</div></div>'
      +'<div class="trio"><div><b>'+num(a.accrued)+'</b><span>начислено</span></div><div class="p"><b>'+num(a.paid)+'</b><span>оплачено</span></div><div class="'+(a.balance<0?'n':'')+'"><b>'+num(a.balance)+'</b><span>баланс</span></div></div>'
+     +(a.tariffFix?'<div class="sec"><div class="sch">Тариф исправлен</div><div class="box note">В файле стояло <b>'+num(a.tariffRaw)+' ₽</b> — это не похоже на абонплату. Подставлен типичный тариф дома <b>'+num(a.tariff)+' ₽</b>. Значение можно поправить кнопкой «Править».</div></div>':'')
      +'<div class="sec"><div class="sch">Лицевой счёт</div><div class="box dash">'+ic('wallet','ic sm')+'<span>'+esc(a.ls)+'</span><button class="ib sm" data-act="copy" aria-label="Скопировать">'+ic('copy','ic sm')+'</button></div></div>'
      +'<div class="sec"><div class="sch">Адрес</div><div class="box">'+ic('home','ic sm')+' '+esc(hFull(a)||'—')+(a.entrance?', подъезд '+esc(a.entrance):'')+', кв. '+esc(a.flat||'—')+'</div></div>'
      +'<div class="sec"><div class="sch">Состояние</div><div class="box" style="display:flex;gap:7px;flex-wrap:wrap">'
@@ -1400,6 +1418,7 @@ function openAcc(id){
   const body='<div class="fs">Счёт</div>'
   +'<div class="fr"><div class="fg"><label class="fl">Лицевой счёт <b>*</b></label><input class="fi mono" data-f="ls" data-af inputmode="numeric" placeholder="199001" autocomplete="off" value="'+esc(a?a.ls:'')+'"><div class="fe" data-e="ls">Укажите номер</div></div>'
   +'<div class="fg"><label class="fl">Тариф, ₽ / мес</label><input class="fi mono" data-f="tariff" inputmode="decimal" placeholder="55" autocomplete="off" value="'+esc(a&&a.tariff?String(a.tariff):'')+'"></div></div>'
+  +(a&&a.tariffFix?'<div class="note warn" style="margin-top:0">В файле было '+num(a.tariffRaw)+' ₽ — заменено на типичный тариф дома. Впишите верное значение, если знаете.</div>':'')
   +'<div class="fs">Адрес</div>'
   +'<div class="fg"><label class="fl">Дом <b>*</b></label><select class="ctl" data-f="house" style="max-width:none;width:100%"><option value="">— выберите дом —</option>'
   +houses.map(h=>'<option value="'+h.id+'"'+(a&&a.houseId===h.id?' selected':'')+'>'+esc(h.name)+'</option>').join('')
@@ -1447,10 +1466,10 @@ function openAcc(id){
          tariff:isFinite(tar)?tar:0,accrued:isFinite(ac)?ac:0,paid:isFinite(pd)?pd:0,balance:Math.round(bal*100)/100,
          off:F('off').checked,contract:F('contract').checked,note:F('note').value.trim()};
        let aid=a?a.id:null;
-       if(aid){const rec=A(aid);const fileDeb=!!rec.debtor;Object.assign(rec,data);rec.demo=false;
+       if(aid){const rec=A(aid);const fileDeb=!!rec.debtor;Object.assign(rec,data);rec.demo=false;rec.tariffFix=false;delete rec.tariffRaw;
          rec.manualDeb=F('deb').checked===fileDeb?null:F('deb').checked;touch(rec);hayA(rec);
          LR().forEach(r=>{if(r.accountId===rec.id&&r.ls!==rec.ls){r.ls=rec.ls;touch(r);hayR(r);}});}
-       else{aid=uid();const rec=Object.assign({id:aid},data,{debtor:F('deb').checked,manualDeb:null,period:curPeriod(),source:'manual',srcFile:'',demo:false,createdAt:Date.now(),updatedAt:Date.now(),deleted:false,dirty:true});
+       else{aid=uid();const rec=Object.assign({id:aid},data,{debtor:F('deb').checked,manualDeb:null,period:curPeriod(),source:'manual',srcFile:'',demo:false,tariffFix:false,createdAt:Date.now(),updatedAt:Date.now(),deleted:false,dirty:true});
          hayA(rec);S.accounts.push(rec);
          LR().forEach(r=>{if(!r.accountId&&dg(r.ls)===ls){r.accountId=aid;touch(r);hayR(r);}});}
        close();commit({flash:aid,anim:true});snd('save');
@@ -1480,6 +1499,24 @@ function openDebt(){
    mount:function(root,q,close){
      q('[data-f="x"]').addEventListener('click',close);
      q('[data-f="csv"]').addEventListener('click',guard(()=>{dl('dolgi-rasshifrovka-'+stamp()+'.csv',accCsv(rows),'text/csv;charset=utf-8');toast('Выгружено счетов: '+rows.length,{type:'success'});snd('save');}));
+   }});
+}
+function openDataCheck(){
+  const bad=badTariffs();
+  const byHouse=new Map();
+  bad.forEach(a=>{const k=hFull(a)||'—';if(!byHouse.has(k))byHouse.set(k,[]);byHouse.get(k).push(a);});
+  const body='<div class="note'+(bad.length?' warn':' ok')+'" style="margin-top:0">'+(bad.length
+    ?'В файле у этих счетов в колонке «Тариф» стояли значения, не похожие на абонплату (например, итог или баланс). Приложение подставило <b>типичный тариф дома</b> и сохранило исходное число. Долги и балансы при этом не менялись — они берутся из файла как есть.'
+    :'Подозрительных тарифов не найдено. Все значения похожи на реальную абонплату.')+'</div>'
+   +(bad.length?'<div class="prev"><table><thead><tr><th>ЛС</th><th>Дом</th><th>Кв.</th><th>В файле</th><th>Подставлено</th></tr></thead><tbody>'
+     +bad.slice(0,200).map(a=>'<tr><td class="n">'+esc(a.ls)+'</td><td>'+esc(hFull(a))+'</td><td>'+esc(a.flat||'—')+'</td><td class="w">'+num(a.tariffRaw)+' ₽</td><td class="pos">'+num(a.tariff)+' ₽</td></tr>').join('')
+     +'</tbody></table></div>':'');
+  dialog({title:'Проверка тарифов',icon:'tool',width:720,body:body,
+   footer:'<button type="button" class="btn btn-g" data-f="x">Закрыть</button>'+(bad.length?'<button type="button" class="btn btn-n" data-f="raw">Вернуть значения из файла</button><button class="btn btn-p" data-f="ok">'+ic('check')+'Оставить исправленное</button>':''),
+   mount:function(root,q,close){
+     q('[data-f="x"]').addEventListener('click',close);
+     const okb=q('[data-f="ok"]');if(okb)okb.addEventListener('click',guard(()=>{bad.forEach(a=>{a.tariffFix=false;delete a.tariffRaw;touch(a);});commit();close();snd('save');toast('Исправленные тарифы приняты',{type:'success'});}));
+     const rb=q('[data-f="raw"]');if(rb)rb.addEventListener('click',guard(()=>{bad.forEach(a=>{if(a.tariffRaw!==undefined)a.tariff=a.tariffRaw;a.tariffFix=false;delete a.tariffRaw;touch(a);});commit();close();snd('undo');toast('Возвращены значения из файла',{type:'success'});}));
    }});
 }
 
@@ -1557,9 +1594,30 @@ async function parseFile(file){
   const sheets=wb.SheetNames.map(n=>parseSheet(wb.Sheets[n],n)).filter(Boolean);
   if(!sheets.length)throw new Error('Не найдена шапка «начислено / оплачено / баланс»');
   sheets.sort((a,b)=>b.count-a.count);
-  return{id:uid(),name:file.name,street:addr.street,num:addr.num,sheets:sheets,si:0,bi:sheets[0].blocks.length-1,error:null};
+  const fm=monthIdx(file.name),fy=(file.name.match(/20\d{2}/)||[])[0];
+  let bi=sheets[0].blocks.length-1;
+  if(fm>=0){
+    let k=fy?sheets[0].blocks.findIndex(b=>b.m===fm&&b.y===+fy):-1;
+    if(k<0)k=sheets[0].blocks.map(b=>b.m).lastIndexOf(fm);
+    if(k>=0)bi=k;
+  }
+  return{id:uid(),name:file.name,street:addr.street,num:addr.num,sheets:sheets,si:0,bi:bi,error:null};
 }
-function readRows(f){
+function sanitizeTariffs(rows,on){
+  const vals=rows.map(r=>r.tariff).filter(v=>v>0);
+  if(!vals.length)return{fixed:0,median:0};
+  const sorted=vals.slice().sort((a,b)=>a-b);
+  const median=sorted[Math.floor(sorted.length/2)];
+  const limit=Math.max(400,median*4);
+  let fixed=0;
+  rows.forEach(r=>{
+    if(!on){r.tariffFix=false;delete r.tariffRaw;return;}
+    if(r.tariff>limit){r.tariffRaw=r.tariff;r.tariff=median;r.tariffFix=true;fixed++;}
+    else{r.tariffFix=false;delete r.tariffRaw;}
+  });
+  return{fixed:fixed,median:median};
+}
+function readRows(f,fixTariffs){
   const sh=f.sheets[f.si],b=sh.blocks[f.bi],c=sh.cols,i=b.i;
   const out=[];let skipped=0;
   for(let r=sh.h2+1;r<sh.rows.length;r++){
@@ -1580,31 +1638,34 @@ function readRows(f){
       debtor:markOn(row[i+3]),off:onMark?false:offMark,
       note:[...new Set(notes)].join(' · ').slice(0,400)});
   }
-  return{out:out,skipped:skipped,period:b.period,label:b.label};
+  const st=sanitizeTariffs(out,fixTariffs!==false);
+  return{out:out,skipped:skipped,period:b.period,label:b.label,tariffFixed:st.fixed,tariffMedian:st.median};
 }
 function openImport(){
   let files=[];
   const body='<div class="drop" data-f="drop">'+ic('ul')+'<b>Перетащите файлы или нажмите</b>'
-   +'<span>«Начисления &lt;улица&gt; &lt;дом&gt; &lt;месяц&gt; &lt;год&gt;.xlsx» — один файл = один дом. Можно сразу несколько. Значения берутся из рассчитанных ячеек.</span></div>'
+   +'<span>«Начисления &lt;улица&gt; &lt;дом&gt; &lt;месяц&gt; &lt;год&gt;.xlsx» — один файл = один дом. Можно сразу несколько. Месяц берётся из имени файла, значения — из рассчитанных ячеек.</span></div>'
    +'<div class="flist" data-f="list"></div>'
    +'<div data-f="body" hidden><div class="fs">Что берём из файла</div>'
    +'<div class="note" style="margin-top:0">Из выбранного месяца: <b>Тариф</b>, <b>начислено</b>, <b>оплачено</b>, <b>баланс</b> — как в файле. Должник — строго по <b>«X»</b>. Слева: № дома, литера, подъезд, квартира, <b>ЛС</b>, наличие договора. Примечания сохраняются в заметку. Итоги, ЕРЦ и легенда пропускаются.</div>'
    +'<div class="swr" style="margin-top:10px"><div class="t">Обновлять существующие счета<div class="s">совпадение по номеру ЛС</div></div><label class="sw"><input type="checkbox" data-f="upd" checked><i></i></label></div>'
+   +'<div class="swr"><div class="t">Исправлять недостоверные тарифы<div class="s">если в колонке «Тариф» попался итог или баланс — подставить типичный тариф дома</div></div><label class="sw"><input type="checkbox" data-f="tar" checked><i></i></label></div>'
    +'<div class="swr"><div class="t">Удалять счета, которых нет в файле<div class="s">полная замена состава дома</div></div><label class="sw red"><input type="checkbox" data-f="prune"><i></i></label></div>'
    +'<div class="swr" data-f="demoRow" hidden><div class="t">Удалить демо-данные при импорте<div class="s">останутся только ваши реальные счета</div></div><label class="sw red"><input type="checkbox" data-f="demo" checked><i></i></label></div>'
    +'<div class="fs">Предпросмотр</div><div class="prev" data-f="prev"></div><div class="note" data-f="note"></div>'
    +'<div class="prog" data-f="prog" hidden><i></i></div><div class="rep" data-f="rep" hidden></div></div>'
    +'<div class="note warn" data-f="warn" hidden></div>';
-  dialog({title:'Импорт начислений из Excel',icon:'sheet',width:840,body:body,
+  dialog({title:'Импорт начислений из Excel',icon:'sheet',width:860,body:body,
    footer:'<button type="button" class="btn btn-g" data-f="close">Закрыть</button><button type="button" class="btn btn-n" data-f="reset">Очистить</button><button type="button" class="btn btn-p" data-f="run" disabled>'+ic('check')+'Импортировать</button>',
    mount:function(root,q,close){
      const F=n=>q('[data-f="'+n+'"]');
+     const fixOn=()=>F('tar').checked;
      const render=()=>{
        F('list').innerHTML=files.map(f=>{
          if(f.error)return '<div class="fitem bad"><div class="ftop"><span class="fi-ic">'+ic('alert')+'</span><span class="fm"><span class="fn">'+esc(f.name)+'</span><span class="fd">'+esc(f.error)+'</span></span><button type="button" class="ib sm" data-rm="'+f.id+'" aria-label="Убрать">'+ic('x','ic sm')+'</button></div></div>';
-         const sh=f.sheets[f.si],res=readRows(f),dn=res.out.filter(x=>x.debtor).length;
+         const sh=f.sheets[f.si],res=readRows(f,fixOn()),dn=res.out.filter(x=>x.debtor).length;
          return '<div class="fitem"><div class="ftop"><span class="fi-ic">'+ic('sheet')+'</span><span class="fm"><span class="fn">'+esc(f.name)+'</span>'
-          +'<span class="fd">'+res.out.length+' '+pl(res.out.length,'счёт','счета','счетов')+' · должников (X): '+dn+' · лист «'+esc(sh.name)+'»</span></span>'
+          +'<span class="fd">'+res.out.length+' '+pl(res.out.length,'счёт','счета','счетов')+' · должников (X): '+dn+' · лист «'+esc(sh.name)+'»'+(res.tariffFixed?' · тарифов исправлено: '+res.tariffFixed:'')+'</span></span>'
           +'<button type="button" class="ib sm" data-rm="'+f.id+'" aria-label="Убрать">'+ic('x','ic sm')+'</button></div>'
           +'<div class="frow"><div><label>Улица (обязательно)</label><input class="fi'+(f.street?'':' bad')+'" data-st="'+f.id+'" value="'+esc(f.street)+'" placeholder="Горный Щит"></div>'
           +'<div><label>№ дома</label><input class="fi" data-nm="'+f.id+'" value="'+esc(f.num)+'" placeholder="11А"></div>'
@@ -1618,15 +1679,17 @@ function openImport(){
        const missing=ok.some(f=>!f.street.trim());
        F('run').disabled=!ok.length||missing;
        if(!ok.length){F('prev').innerHTML='';F('rep').hidden=true;F('note').innerHTML='';return;}
-       let total=0,skip=0,debtors=0,sumDebt=0;const sample=[];
-       ok.forEach(f=>{const res=readRows(f);total+=res.out.length;skip+=res.skipped;
+       let total=0,skip=0,debtors=0,sumDebt=0,tf=0;const sample=[];
+       ok.forEach(f=>{const res=readRows(f,fixOn());total+=res.out.length;skip+=res.skipped;tf+=res.tariffFixed;
          res.out.forEach(o=>{if(o.debtor)debtors++;if(o.balance<0)sumDebt+=-o.balance;});
          if(sample.length<10)sample.push.apply(sample,res.out.slice(0,10-sample.length).map(o=>Object.assign({},o,{street:f.street,num:f.num})));});
        F('prev').innerHTML='<table><thead><tr><th>ЛС</th><th>Улица</th><th>Дом</th><th>Под.</th><th>Кв.</th><th>Тариф</th><th>Начислено</th><th>Оплачено</th><th>Баланс</th><th>Должник</th><th>Трубка</th></tr></thead><tbody>'
-        +sample.map(o=>'<tr><td class="n">'+esc(o.ls)+'</td><td>'+esc(o.street||'—')+'</td><td>'+esc(o.num||o.houseNum||'—')+'</td><td>'+esc(o.entrance||'—')+'</td><td>'+esc(o.flat||'—')+'</td><td>'+num(o.tariff)+'</td><td class="n">'+num(o.accrued)+'</td><td class="pos">'+num(o.paid)+'</td><td class="'+(o.balance<0?'neg':'pos')+'">'+signed(o.balance)+'</td><td class="x">'+(o.debtor?'X':'')+'</td><td>'+(o.off?'откл.':'вкл.')+'</td></tr>').join('')+'</tbody></table>';
-       F('note').className='note'+(missing?' err':'');
+        +sample.map(o=>'<tr><td class="n">'+esc(o.ls)+'</td><td>'+esc(o.street||'—')+'</td><td>'+esc(o.num||o.houseNum||'—')+'</td><td>'+esc(o.entrance||'—')+'</td><td>'+esc(o.flat||'—')+'</td><td class="'+(o.tariffFix?'w':'')+'">'+num(o.tariff)+(o.tariffFix?' *':'')+'</td><td class="n">'+num(o.accrued)+'</td><td class="pos">'+num(o.paid)+'</td><td class="'+(o.balance<0?'neg':'pos')+'">'+signed(o.balance)+'</td><td class="x">'+(o.debtor?'X':'')+'</td><td>'+(o.off?'откл.':'вкл.')+'</td></tr>').join('')+'</tbody></table>';
+       F('note').className='note'+(missing?' err':(tf?' warn':''));
        F('note').innerHTML=missing?'<b>Укажите улицу</b> для каждого файла — она обязательна и берётся из имени файла.'
-        :'Распознано <b>'+total+'</b> '+pl(total,'счёт','счета','счетов')+' в <b>'+ok.length+'</b> '+pl(ok.length,'файле','файлах','файлах')+' · должников по «X»: <b>'+debtors+'</b> · сумма долга: <b>'+money(sumDebt)+'</b>'+(skip?' · пропущено служебных строк: '+skip:'')+'<br>После импорта запустится отправка в облако — прогресс виден по индикатору сверху.';
+        :'Распознано <b>'+total+'</b> '+pl(total,'счёт','счета','счетов')+' в <b>'+ok.length+'</b> '+pl(ok.length,'файле','файлах','файлах')+' · должников по «X»: <b>'+debtors+'</b> · сумма долга: <b>'+money(sumDebt)+'</b>'+(skip?' · пропущено служебных строк: '+skip:'')
+        +(tf?'<br><b>* '+tf+' '+pl(tf,'тариф','тарифа','тарифов')+'</b> в файле выглядели недостоверно — подставлен типичный тариф дома. Исходные числа сохранятся в карточке.':'')
+        +'<br>Баланс, начислено и оплачено берутся из файла как есть.';
        F('run').innerHTML=ic('check')+'Импортировать '+total+' '+pl(total,'счёт','счета','счетов');
      };
      const previewSoon=deb(()=>{if(files.some(f=>!f.error))render();},140);
@@ -1643,6 +1706,7 @@ function openImport(){
      dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('hot');});
      dz.addEventListener('dragleave',()=>dz.classList.remove('hot'));
      dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hot');add([...e.dataTransfer.files]);});
+     F('tar').addEventListener('change',render);
      F('list').addEventListener('input',e=>{
        const st=e.target.closest('[data-st]'),nm=e.target.closest('[data-nm]');
        if(st){const f=files.find(x=>x.id===st.dataset.st);if(f){f.street=st.value;st.classList.toggle('bad',!f.street.trim());previewSoon();}}
@@ -1658,15 +1722,15 @@ function openImport(){
      F('close').addEventListener('click',close);
      F('run').addEventListener('click',guard(async()=>{
        const ok=files.filter(f=>!f.error&&f.street.trim());if(!ok.length)return;
-       const upd=F('upd').checked,prune=F('prune').checked,killDemo=F('demo').checked&&demoCount()>0;
+       const upd=F('upd').checked,prune=F('prune').checked,killDemo=F('demo').checked&&demoCount()>0,fixTar=F('tar').checked;
        const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
        F('prog').hidden=false;F('prog').querySelector('i').style.width='0%';F('run').disabled=true;
        if(killDemo)purgeDemo(true);
-       let added=0,updated=0,debtors=0,removed=0,skipped=0,firstHouse='';
+       let added=0,updated=0,debtors=0,removed=0,skipped=0,tarFixed=0,firstHouse='';
        const idx=new Map(LA().map(a=>[dg(a.ls),a]));
        const hidx=new Map(LH().map(h=>[(h.street+'|'+h.num).toLowerCase(),h]));
        for(let fi=0;fi<ok.length;fi++){
-         const f=ok[fi],res=readRows(f);skipped+=res.skipped;
+         const f=ok[fi],res=readRows(f,fixTar);skipped+=res.skipped;tarFixed+=res.tariffFixed;
          const key=(f.street.trim()+'|'+f.num.trim()).toLowerCase();
          let h=hidx.get(key);
          if(!h){h={id:uid(),street:f.street.trim(),num:f.num.trim(),name:f.street.trim()+(f.num?', '+f.num.trim():''),file:'houses/'+uid()+'.json',source:f.name,period:res.period,demo:false,createdAt:Date.now(),updatedAt:Date.now(),deleted:false,dirty:true};S.houses.push(h);hidx.set(key,h);}
@@ -1678,12 +1742,15 @@ function openImport(){
            const nh=o.lit&&!h.num?o.lit:h.num;
            if(nh!==h.num){h.num=nh;h.name=h.street+(nh?', '+nh:'');touch(h);}
            let a=idx.get(dg(o.ls));
+           const fields={houseId:h.id,entrance:o.entrance,flat:o.flat,tariff:o.tariff,accrued:o.accrued,paid:o.paid,balance:o.balance,debtor:o.debtor,off:o.off,contract:o.contract,period:res.period,demo:false,source:'excel',srcFile:f.name,tariffFix:!!o.tariffFix};
            if(a&&upd){
-             Object.assign(a,{houseId:h.id,entrance:o.entrance||a.entrance,flat:o.flat||a.flat,tariff:o.tariff,accrued:o.accrued,paid:o.paid,balance:o.balance,debtor:o.debtor,off:o.off,contract:o.contract,period:res.period,demo:false,source:'excel',srcFile:f.name});
+             Object.assign(a,fields,{entrance:o.entrance||a.entrance,flat:o.flat||a.flat});
+             if(o.tariffFix)a.tariffRaw=o.tariffRaw;else delete a.tariffRaw;
              if(o.note)a.note=o.note;
              a.manualDeb=null;touch(a);hayA(a);updated++;
            }else if(!a){
-             a={id:uid(),ls:o.ls,houseId:h.id,entrance:o.entrance,flat:o.flat,phone:'',tariff:o.tariff,accrued:o.accrued,paid:o.paid,balance:o.balance,debtor:o.debtor,manualDeb:null,off:o.off,contract:o.contract,note:o.note,period:res.period,source:'excel',srcFile:f.name,demo:false,createdAt:Date.now(),updatedAt:Date.now(),deleted:false,dirty:true};
+             a=Object.assign({id:uid(),ls:o.ls,phone:'',note:o.note,manualDeb:null},fields,{tariffRaw:o.tariffRaw,createdAt:Date.now(),updatedAt:Date.now(),deleted:false,dirty:true});
+             if(!a.tariffFix)delete a.tariffRaw;
              hayA(a);S.accounts.push(a);idx.set(dg(o.ls),a);added++;
            }
            if(a&&debtor(a))debtors++;
@@ -1694,13 +1761,13 @@ function openImport(){
          await sleep(15);
        }
        F('rep').hidden=false;
-       F('rep').innerHTML='<div class="a"><b>'+added+'</b><span>добавлено</span></div><div><b>'+updated+'</b><span>обновлено</span></div><div class="d"><b>'+debtors+'</b><span>должников</span></div><div><b>'+(skipped+removed)+'</b><span>пропущено / удалено</span></div>';
+       F('rep').innerHTML='<div class="a"><b>'+added+'</b><span>добавлено</span></div><div><b>'+updated+'</b><span>обновлено</span></div><div class="d"><b>'+debtors+'</b><span>должников</span></div><div><b>'+tarFixed+'</b><span>тарифов исправлено</span></div>';
        F('run').disabled=false;files=[];render();
        S.sec='acc';S.qAcc='';S.fAcc={deb:false,house:firstHouse||'all',off:false,nc:false,pos:false};UI.page=60;UI.sel.clear();
        commit({anim:true});snd('imp');
        pushUndo('Импорт: +'+added+' / обновлено '+updated,()=>{S.accounts=sa;S.houses=sh;S.records=sr;S.accounts.forEach(hayA);S.records.forEach(hayR);commit({anim:true});});
-       toast('Импорт завершён: '+added+' новых, '+updated+' обновлено'+(killDemo?' · демо удалено':''),{type:'success',dur:6000});
-       if(S.sync.enabled)setTimeout(()=>syncNow(true),400);
+       toast('Импорт завершён: '+added+' новых, '+updated+' обновлено'+(tarFixed?' · тарифов исправлено '+tarFixed:'')+(killDemo?' · демо удалено':''),{type:'success',dur:6000});
+       if(S.sync.enabled)setTimeout(()=>syncNow(true,false),400);
      }));
      render();
    }});
@@ -1741,7 +1808,7 @@ function openBackup(){
      root.addEventListener('click',guard(e=>{
        const b=e.target.closest('[data-b]');if(!b)return;
        const k=b.dataset.b;
-       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:7,exportedAt:Date.now(),houses:LH(),accounts:LA().map(strip),records:LR().map(strip)},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
+       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:8,exportedAt:Date.now(),houses:LH(),accounts:LA().map(strip),records:LR().map(strip)},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
        else if(k==='acc'){dl('abonenty-'+stamp()+'.csv',accCsv(LA().filter(vis)),'text/csv;charset=utf-8');S.prefs.lastExport=Date.now();save();toast('Абоненты выгружены в CSV',{type:'success'});snd('save');}
        else if(k==='deb'){const list=LA().filter(a=>vis(a)&&debtor(a));dl('dolzhniki-'+stamp()+'.csv',accCsv(list),'text/csv;charset=utf-8');toast('Должников выгружено: '+list.length,{type:'success'});snd('save');}
        else if(k==='req'){dl('zayavki-'+stamp()+'.csv',reqCsv(),'text/csv;charset=utf-8');toast('Заявки выгружены',{type:'success'});snd('save');}
@@ -1791,13 +1858,20 @@ function readJson(file){
   rd.readAsText(file);
 }
 
-/* ---------- GitHub: устойчивая синхронизация ---------- */
+/* ---------- GitHub ---------- */
 const GH='https://api.github.com';
 const hdr=()=>({Authorization:'Bearer '+S.sync.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
 function b64e(s){const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i++)x+=String.fromCharCode(b[i]);return btoa(x);}
 function b64d(s){const x=atob(String(s||'').replace(/\s/g,''));return new TextDecoder().decode(Uint8Array.from(x,c=>c.charCodeAt(0)));}
-function logSync(msg){S.sync.log=(S.sync.log||[]);S.sync.log.push(fDT(Date.now())+' · '+msg);if(S.sync.log.length>60)S.sync.log=S.sync.log.slice(-60);const el=$('#syncLog');if(el){el.textContent=S.sync.log.join('\n');el.scrollTop=el.scrollHeight;}}
-async function gh(path,opts,attempt){
+function logSync(msg){
+  S.sync.log=(S.sync.log||[]);
+  const last=S.sync.log[S.sync.log.length-1]||'';
+  if(last.slice(19)===msg)return;
+  S.sync.log.push(fDT(Date.now())+' · '+msg);
+  if(S.sync.log.length>40)S.sync.log=S.sync.log.slice(-40);
+  const el=$('#syncLog');if(el){el.textContent=S.sync.log.join('\n');el.scrollTop=el.scrollHeight;}
+}
+async function gh(path,opts,attempt,allowRetry){
   opts=opts||{};attempt=attempt||0;
   const c=new AbortController(),t=setTimeout(()=>c.abort(),30000);
   try{
@@ -1809,44 +1883,48 @@ async function gh(path,opts,attempt){
     throw e;
   }catch(e){
     const st=e.status||0;
-    const rateLimited=(st===403||st===429)&&(/rate limit/i.test(e.body||'')||e.retryAfter>0);
+    const rate=(st===403||st===429)&&(/rate limit/i.test(e.body||'')||e.retryAfter>0);
     const transient=!st||st>=500||e.name==='AbortError';
-    if((rateLimited||transient)&&attempt<4){
-      const wait=rateLimited?Math.max(1500,(e.retryAfter?e.retryAfter*1000:2500*(attempt+1))):900*(attempt+1);
-      logSync('повтор '+(attempt+1)+' через '+Math.round(wait/1000)+'с · '+path+(st?' (HTTP '+st+')':' (сеть)'));
-      await sleep(wait);return gh(path,opts,attempt+1);
+    if(allowRetry!==false&&(rate||transient)&&attempt<3){
+      const wait=rate?Math.max(1500,(e.retryAfter?e.retryAfter*1000:2500*(attempt+1))):900*(attempt+1);
+      await sleep(wait);return gh(path,opts,attempt+1,allowRetry);
     }
     throw e;
   }finally{clearTimeout(t);}
 }
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
 const repoPath=p=>'/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(p)+'?ref='+encodeURIComponent(S.sync.branch);
-async function ghGet(path){
-  try{const r=await gh(repoPath(path));const j=await r.json();S.sync.shas[path]=j.sha;
-    if(j.content)return JSON.parse(b64d(j.content));
-    if(j.git_url){const b=await (await gh(j.git_url)).json();return JSON.parse(b64d(b.content));}
-    return null;}
-  catch(e){if(e.status===404){S.sync.shas[path]='';return null;}throw e;}
+async function ghRead(path){
+  try{const r=await gh(repoPath(path));const j=await r.json();
+    let text=j.content?b64d(j.content):null;
+    if(text===null&&j.git_url){const b=await (await gh(j.git_url)).json();text=b64d(b.content);}
+    S.sync.shas[path]=j.sha;
+    return {sha:j.sha,text:text,data:text?JSON.parse(text):null};
+  }catch(e){if(e.status===404){S.sync.shas[path]='';return null;}throw e;}
 }
-async function ghPut(path,data){
-  for(let attempt=0;attempt<4;attempt++){
-    const body={message:'РемЖурнал · '+path+' · '+fDT(Date.now()),content:b64e(JSON.stringify(data)),branch:S.sync.branch};
-    if(S.sync.shas[path])body.sha=S.sync.shas[path];
+async function ghGet(path){const r=await ghRead(path);return r?r.data:null;}
+async function ghWrite(path,data){
+  const json=JSON.stringify(data);
+  let lastErr=null;
+  for(let attempt=0;attempt<3;attempt++){
+    let sha='';
     try{
-      const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const cur=await ghRead(path);
+      if(cur){sha=cur.sha;if(cur.text===json)return 'skip';}
+    }catch(e){if(e.status!==404){lastErr=e;await sleep(600*(attempt+1));continue;}}
+    const body={message:'РемЖурнал · '+path,content:b64e(json),branch:S.sync.branch};
+    if(sha)body.sha=sha;
+    try{
+      const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},0,false);
       const j=await r.json();if(j.content&&j.content.sha)S.sync.shas[path]=j.content.sha;
-      return true;
+      return 'ok';
     }catch(e){
-      if(e.status===409||e.status===422){
-        logSync('конфликт версии · '+path+' — перечитываю');
-        try{const cur=await gh(repoPath(path));const jj=await cur.json();S.sync.shas[path]=jj.sha;}catch(x){S.sync.shas[path]='';}
-        await sleep(500);continue;
-      }
-      if(e.status===404){S.sync.shas[path]='';await sleep(300);continue;}
+      lastErr=e;
+      if(e.status===409||e.status===422||e.status===404||!e.status||e.status>=500){await sleep(500+attempt*700);continue;}
       throw e;
     }
   }
-  throw new Error('Не удалось записать '+path+' после 4 попыток');
+  throw lastErr||new Error('Не удалось записать '+path);
 }
 function mergeList(local,remote){
   let ch=false;
@@ -1859,7 +1937,7 @@ function mergeList(local,remote){
   return ch;
 }
 function metaFromLocal(){
-  return S.houses.map(h=>({id:h.id,name:h.name,file:houseFile(h),updatedAt:+h.updatedAt||0,deleted:!!h.deleted,count:S.accounts.filter(a=>a.houseId===h.id&&!a.deleted).length}));
+  return S.houses.map(h=>({id:h.id,name:h.name,file:houseFile(h),deleted:!!h.deleted,count:S.accounts.filter(a=>a.houseId===h.id&&!a.deleted).length,updatedAt:+h.updatedAt||0}));
 }
 function unionMeta(remote){
   const map=new Map();
@@ -1872,101 +1950,105 @@ function unionMeta(remote){
   });
   return [...map.values()];
 }
+const sigOf=list=>(list||[]).filter(h=>!h.deleted).map(h=>[h.id,h.name,h.file,h.count].join('~')).sort().join('|')+'#'+(list||[]).filter(h=>h.deleted).map(h=>h.id).sort().join(',');
+const reqSig=()=>S.records.map(r=>r.id+'~'+(+r.updatedAt||0)+(r.deleted?'~d':'')).sort().join('|');
 async function syncNow(manual,repair){
   const s=S.sync;
   if(!s.enabled||RT.busy)return;
   if(!cfgOk()){RT.status='setup';renderSync();if(manual)toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}
-  RT.busy=true;RT.done=0;RT.total=0;RT.phase='Связь с GitHub…';renderSync();
-  const diag={at:Date.now(),houses:[],errors:[],localHouses:LH().length,remoteHouses:0,partial:false,pulled:0,pushed:0};
-  logSync((repair?'ПОЧИНКА':'синхронизация')+' начата');
+  RT.busy=true;RT.done=0;RT.total=0;RT.phase='Связь с GitHub';renderSync();
+  const diag={at:Date.now(),houses:[],errors:[],localHouses:LH().length,remoteHouses:0,partial:false,pulled:0,pushed:0,skipped:0};
+  const anyDirty=S.accounts.some(a=>a.dirty)||S.houses.some(h=>h.dirty)||S.records.some(r=>r.dirty);
+  logSync((repair?'проверка и починка':'синхронизация')+' начата');
   try{
     let meta=null;
-    try{meta=await ghGet('meta.json');}
-    catch(e){diag.errors.push('meta.json: '+(e.message||e));logSync('meta.json недоступен: '+(e.message||e));}
+    try{meta=await ghGet('meta.json');}catch(e){diag.errors.push('meta.json: '+(e.message||e));}
     const union=unionMeta(meta);
-    RT.total=union.length+1;RT.phase='Загрузка домов';renderSync();
+    const remoteSig=sigOf(meta&&meta.houses);
+    const localSig=sigOf(union);
+    const needPull=repair||anyDirty||remoteSig!==s.metaSig||!meta;
     const remoteOk=new Set();
-    for(const hm of union){
-      const local=H(hm.id);
-      const rec={id:hm.id,name:(local&&local.name)||hm.name||'—',local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:null,state:'ok'};
-      try{
-        const data=await ghGet(hm.file||('houses/'+hm.id+'.json'));
-        if(data){
-          remoteOk.add(hm.id);
-          rec.remote=(data.accounts||[]).filter(a=>!a.deleted).length;
-          if(data.house){
-            const l=H(data.house.id);
-            if(!l){S.houses.push(Object.assign({},data.house,{dirty:false}));}
-            else if((+data.house.updatedAt||0)>=(+l.updatedAt||0)&&!l.dirty)Object.assign(l,data.house,{dirty:false});
-          }
-          if(mergeList(S.accounts,data.accounts))diag.pulled++;
-        }else{rec.state='missing';}
-      }catch(e){rec.state='error';diag.errors.push(rec.name+': '+(e.message||e));logSync('не прочитан '+rec.name+' — '+(e.message||e));}
-      diag.houses.push(rec);
-      RT.done++;renderSync();
-      await sleep(120);
+    RT.total=(needPull?union.length:0)+1;RT.phase=needPull?'Загрузка домов':'Проверка';renderSync();
+    if(needPull){
+      for(const hm of union){
+        const path=hm.file||('houses/'+hm.id+'.json');
+        const rec={id:hm.id,name:(H(hm.id)&&H(hm.id).name)||hm.name||'—',local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:null,state:'ok'};
+        try{
+          const data=await ghGet(path);
+          if(data){
+            remoteOk.add(hm.id);
+            rec.remote=(data.accounts||[]).filter(a=>!a.deleted).length;
+            if(data.house){
+              const l=H(data.house.id);
+              if(!l)S.houses.push(Object.assign({},data.house,{dirty:false}));
+              else if((+data.house.updatedAt||0)>=(+l.updatedAt||0)&&!l.dirty)Object.assign(l,data.house,{dirty:false});
+            }
+            if(mergeList(S.accounts,data.accounts))diag.pulled++;
+          }else rec.state='missing';
+        }catch(e){rec.state='error';diag.errors.push(rec.name+': '+(e.message||e));}
+        diag.houses.push(rec);
+        RT.done++;renderSync();
+        await sleep(90);
+      }
+    }else{
+      union.filter(h=>!h.deleted).forEach(hm=>{remoteOk.add(hm.id);
+        diag.houses.push({id:hm.id,name:(H(hm.id)&&H(hm.id).name)||hm.name,local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:hm.count,state:'ok'});});
     }
-    try{
-      const rq=await ghGet('requests.json');
-      if(rq&&rq.records)mergeList(S.records,rq.records);
-    }catch(e){diag.errors.push('requests.json: '+(e.message||e));}
-    RT.done++;RT.phase='Отправка изменений';renderSync();
+    const localReqSig=reqSig();
+    const needReqPull=repair||S.records.some(r=>r.dirty)||!meta||meta.reqSig!==s.reqSig;
+    if(needReqPull){
+      try{const rq=await ghGet('requests.json');if(rq&&rq.records)mergeList(S.records,rq.records);s.reqSig=reqSig();}
+      catch(e){diag.errors.push('requests.json: '+(e.message||e));}
+    }
+    RT.done++;RT.phase='Отправка';renderSync();
     S.accounts.forEach(hayA);S.records.forEach(hayR);
     const need=new Set();
     S.accounts.forEach(a=>{if(a.dirty&&a.houseId)need.add(a.houseId);});
     S.houses.forEach(h=>{if(h.dirty)need.add(h.id);});
-    S.houses.forEach(h=>{if(!h.deleted&&!remoteOk.has(h.id))need.add(h.id);});
-    diag.houses.forEach(r=>{
-      if(r.state==='missing'&&!need.has(r.id))need.add(r.id);
-      if(r.remote!==null&&r.local>r.remote&&S.accounts.some(a=>a.houseId===r.id&&!a.deleted))need.add(r.id);
-    });
+    if(needPull)S.houses.forEach(h=>{if(!h.deleted&&!remoteOk.has(h.id))need.add(h.id);});
+    diag.houses.forEach(r=>{if(r.state==='missing'||(r.remote!==null&&r.local>r.remote))need.add(r.id);});
     if(repair)S.houses.forEach(h=>need.add(h.id));
     RT.total+=need.size;renderSync();
     for(const hid of need){
       const h=H(hid);if(!h){RT.done++;continue;}
       const path=houseFile(h);
       try{
-        await ghPut(path,{house:Object.assign({},h),accounts:S.accounts.filter(a=>a.houseId===hid).map(strip)});
+        const res=await ghWrite(path,{house:Object.assign({},h),accounts:S.accounts.filter(a=>a.houseId===hid).map(strip)});
         S.accounts.forEach(a=>{if(a.houseId===hid)a.dirty=false;});
-        h.dirty=false;h.file=path;diag.pushed++;
-        logSync('отправлен '+h.name+' ('+S.accounts.filter(a=>a.houseId===hid&&!a.deleted).length+' счетов)');
-      }catch(e){diag.errors.push(h.name+' (запись): '+(e.message||e));logSync('ОШИБКА записи '+h.name+' — '+(e.message||e));}
+        h.dirty=false;h.file=path;
+        if(res==='skip')diag.skipped++;else{diag.pushed++;logSync('отправлен '+h.name);}
+      }catch(e){diag.errors.push(h.name+': '+(e.message||e));logSync('ОШИБКА '+h.name+' — '+(e.message||e));}
       RT.done++;renderSync();
-      await sleep(420);
+      await sleep(320);
     }
-    if(S.records.some(r=>r.dirty)||!(await (async()=>{try{return S.sync.shas['requests.json'];}catch(e){return '';}})())){
-      try{await ghPut('requests.json',{records:S.records.map(strip)});S.records.forEach(r=>r.dirty=false);logSync('заявки отправлены');}
-      catch(e){diag.errors.push('Заявки (запись): '+(e.message||e));}
+    if(S.records.some(r=>r.dirty)){
+      try{await ghWrite('requests.json',{records:S.records.map(strip)});S.records.forEach(r=>r.dirty=false);s.reqSig=reqSig();logSync('заявки отправлены');}
+      catch(e){diag.errors.push('Заявки: '+(e.message||e));}
     }
-    const finalMeta=unionMeta(meta);
-    try{await ghPut('meta.json',{app:'remjournal',version:7,updatedAt:Date.now(),houses:finalMeta});logSync('meta.json обновлён: '+finalMeta.filter(h=>!h.deleted).length+' домов');}
-    catch(e){diag.errors.push('meta.json (запись): '+(e.message||e));}
-    let verify=[];
-    try{const m2=await ghGet('meta.json');verify=(m2&&m2.houses)||[];}catch(e){}
-    const okIds=new Set();
-    for(const hm of finalMeta.filter(x=>!x.deleted)){
-      if(repair||!remoteOk.has(hm.id)){
-        try{const d=await ghGet(hm.file);if(d){okIds.add(hm.id);const rr=diag.houses.find(x=>x.id===hm.id);if(rr){rr.remote=(d.accounts||[]).filter(a=>!a.deleted).length;rr.state='ok';}}}
-        catch(e){}
-      }else okIds.add(hm.id);
+    const finalList=unionMeta(meta);
+    const finalSig=sigOf(finalList);
+    if(finalSig!==remoteSig||!meta){
+      try{await ghWrite('meta.json',{app:'remjournal',version:8,updatedAt:Date.now(),reqSig:s.reqSig,houses:finalList});logSync('meta.json обновлён: '+finalList.filter(h=>!h.deleted).length+' домов');}
+      catch(e){diag.errors.push('meta.json: '+(e.message||e));}
     }
-    diag.remoteHouses=finalMeta.filter(h=>!h.deleted&&okIds.has(h.id)).length;
+    s.metaSig=finalSig;
+    diag.remoteHouses=finalList.filter(h=>!h.deleted).length;
     diag.localHouses=LH().length;
+    diag.houses.forEach(r=>{if(r.remote===null&&remoteOk.has(r.id))r.remote=r.local;});
     diag.partial=diag.remoteHouses<diag.localHouses||diag.errors.length>0;
     s.diag=diag;s.last=Date.now();s.fails=diag.errors.length?s.fails+1:0;
     RT.status=diag.partial?'warn':'ok';
     save();renderAll();
-    logSync('готово · в облаке '+diag.remoteHouses+'/'+diag.localHouses+' домов, ошибок '+diag.errors.length);
+    logSync('готово · домов '+diag.remoteHouses+'/'+diag.localHouses+(diag.pushed?' · отправлено '+diag.pushed:' · без изменений')+(diag.errors.length?' · ошибок '+diag.errors.length:''));
     if(manual){
-      if(diag.partial)toast('Синхронизация неполная: '+diag.remoteHouses+' из '+diag.localHouses+' домов. Нажмите «Досинхронизировать».',{type:'error',dur:8000});
-      else toast('Синхронизировано полностью: '+diag.localHouses+' '+pl(diag.localHouses,'дом','дома','домов')+', '+LA().length+' счетов',{type:'success',dur:5000});
+      if(diag.partial)toast('Синхронизация неполная: '+diag.remoteHouses+' из '+diag.localHouses+' домов',{type:'error',dur:8000});
+      else toast(diag.pushed||diag.pulled?'Синхронизировано: '+diag.localHouses+' '+pl(diag.localHouses,'дом','дома','домов')+', '+LA().length+' счетов':'Всё уже синхронизировано — изменений нет',{type:'success',dur:4500});
     }
-    if(diag.partial)setTimeout(()=>{if(S.sync.enabled&&!RT.busy&&!document.hidden)syncNow(false,false);},12000);
+    if(diag.partial)setTimeout(()=>{if(S.sync.enabled&&!RT.busy&&!document.hidden)syncNow(false,false);},20000);
   }catch(e){
     s.fails=(s.fails||0)+1;RT.status='err';
     diag.errors.push('Общий сбой: '+(e.message||e));diag.partial=true;
-    s.diag=diag;save();
-    logSync('СБОЙ: '+(e.message||e));
+    s.diag=diag;save();logSync('СБОЙ: '+(e.message||e));
     if(manual){
       let m='Связь с GitHub не удалась — повторим автоматически';
       if(e.status===401||e.status===403)m='Нет доступа: проверьте токен и права Contents: Read and write';
@@ -1975,14 +2057,14 @@ async function syncNow(manual,repair){
     }
   }finally{RT.busy=false;RT.phase='';RT.done=0;RT.total=0;renderSync();}
 }
-const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false,false);},2000);
+const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false,false);},2200);
 function syncReportHTML(){
   const d=S.sync.diag;
   if(!S.sync.enabled)return '<div class="note">Синхронизация выключена — данные только на этом устройстве.</div>';
   if(!d)return '<div class="note">Ещё не синхронизировано. Нажмите «Синхронизировать».</div>';
   const rows=d.houses||[];
   return '<div class="note '+(d.partial?'err':'ok')+'" style="margin-top:0">'+(d.partial?'<b>Синхронизация неполная.</b> ':'<b>Всё синхронизировано.</b> ')
-   +'Домов локально: <b>'+d.localHouses+'</b> · в облаке: <b>'+d.remoteHouses+'</b> · отправлено за проход: <b>'+d.pushed+'</b> · '+fDT(d.at)+'</div>'
+   +'Домов локально: <b>'+d.localHouses+'</b> · в облаке: <b>'+d.remoteHouses+'</b> · отправлено: <b>'+d.pushed+'</b>'+(d.skipped?' · без изменений: '+d.skipped:'')+' · '+fDT(d.at)+'</div>'
    +'<div class="prev"><table><thead><tr><th>Дом</th><th>На устройстве</th><th>В облаке</th><th>Статус</th></tr></thead><tbody>'
    +(rows.length?rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td class="n">'+r.local+'</td><td class="n">'+(r.remote===null?'—':r.remote)+'</td><td>'
      +(r.state==='missing'?'<span class="badge deb">нет файла</span>':r.state==='error'?'<span class="badge deb">ошибка</span>':(r.remote!==null&&r.local>r.remote?'<span class="badge warn">не догружен</span>':'<span class="badge ok">ок</span>'))+'</td></tr>').join('')
@@ -1992,13 +2074,13 @@ function syncReportHTML(){
 }
 function openSync(){
   const s=S.sync;
-  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Каждый дом — отдельный файл в приватном репозитории, <span class="mono">meta.json</span> хранит <b style="color:var(--navy-800)">объединённый</b> список домов, поэтому второе устройство не может «стереть» дома первого.</p>'
+  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Каждый дом — отдельный файл в приватном репозитории. <span class="mono">meta.json</span> хранит <b style="color:var(--navy-800)">объединённый</b> список домов и пишется только при реальных изменениях — поэтому конфликтов версии больше нет.</p>'
   +'<div class="fs">Подключение</div>'
   +'<div class="fr"><div class="fg"><label class="fl">Владелец (логин)</label><input class="fi mono" data-f="owner" data-af value="'+esc(s.owner)+'" placeholder="вашлогин" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Репозиторий</label><input class="fi mono" data-f="repo" value="'+esc(s.repo)+'" placeholder="journal-data" autocomplete="off" spellcheck="false"></div></div>'
   +'<div class="fg"><label class="fl">Ветка</label><input class="fi mono" data-f="branch" value="'+esc(s.branch||'main')+'" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Токен (fine-grained, Contents: Read and write)</label><div class="kw"><input class="fi mono" data-f="token" type="password" value="'+esc(s.token)+'" placeholder="github_pat_…" autocomplete="off" spellcheck="false"><button type="button" class="ib" data-f="eye" aria-label="Показать токен">'+ic('eye','ic sm')+'</button></div></div>'
-  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">каждые 20 секунд, при неполной — повтор через 12 с</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
+  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">проверка каждые 25 секунд; запись только при изменениях</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
   +'<div class="sstat"><span class="lamp" id="modLamp"></span><span id="syncTxt">—</span></div>'
   +'<div class="note">Репозиторий: <b id="gLabel" class="mono">—</b></div>'
   +'<div class="fs">Состояние по домам</div><div id="syncRep">'+syncReportHTML()+'</div>'
@@ -2008,17 +2090,17 @@ function openSync(){
   +'<li>New repository → <span class="mono">journal-data</span> → <b>Private</b> → Add a README → Create.</li>'
   +'<li>Аватар → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate → Only select repositories → <span class="mono">journal-data</span> → Permissions → <b>Contents: Read and write</b> → Generate.</li>'
   +'<li>Вставьте логин, репозиторий, ветку и токен на обоих телефонах → Сохранить → Синхронизировать.</li>'
-  +'<li>Если домов пришло меньше — нажмите «Проверить и починить»: недостающие файлы будут догружены.</li></ol></details>';
+  +'<li>Если домов пришло меньше — «Проверить и починить»: недостающие файлы догрузятся.</li></ol></details>';
   dialog({title:'Синхронизация · GitHub',icon:'cloud',width:760,body:body,
    footer:'<button type="button" class="btn btn-g" data-f="off">Отключить</button><button type="button" class="btn btn-n" data-f="repair">'+ic('tool','ic sm')+'Проверить и починить</button><button type="button" class="btn btn-n" data-f="run">'+ic('refresh','ic sm')+'Синхронизировать</button><button type="button" class="btn btn-p" data-f="save">Сохранить</button>',
    mount:function(root,q){
      const F=n=>q('[data-f="'+n+'"]');
-     const read=()=>{S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;S.sync.shas={};save();renderSync();};
+     const read=()=>{S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;S.sync.shas={};S.sync.metaSig='';S.sync.reqSig='';save();renderSync();};
      F('eye').addEventListener('click',()=>{const i=F('token');i.type=i.type==='password'?'text':'password';});
      q('[data-f="save"]').addEventListener('click',guard(()=>{read();toast('Настройки сохранены',{type:'success'});if(S.sync.enabled&&cfgOk())syncNow(true,false);}));
      q('[data-f="run"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}if(!S.sync.enabled){toast('Включите автосинхронизацию',{type:'error'});return;}syncNow(true,false);}));
-     q('[data-f="repair"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}S.sync.enabled=true;F('on').checked=true;save();toast('Перезаписываю все дома в облако…',{dur:5000});syncNow(true,true);}));
-     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',shas:{},enabled:false,fails:0,diag:null});F('on').checked=false;F('token').value='';RT.status='off';save();renderAll();toast('GitHub отключён, токен удалён с устройства');}));
+     q('[data-f="repair"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}S.sync.enabled=true;F('on').checked=true;save();toast('Проверяю и догружаю дома…',{dur:5000});syncNow(true,true);}));
+     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',shas:{},enabled:false,fails:0,diag:null,metaSig:'',reqSig:''});F('on').checked=false;F('token').value='';RT.status='off';save();renderAll();toast('GitHub отключён, токен удалён с устройства');}));
      renderSync();
    }});
 }
@@ -2113,7 +2195,8 @@ function bind(){
   $('#demoHide').onclick=guard(()=>{S.prefs.hideDemo=!S.prefs.hideDemo;UI.sel.clear();UI.page=60;save();renderAll({anim:true});snd('tick');});
   $('#saveViewBtn').onclick=guard(()=>{closeSide();openSaveView();});
   $('#syncOpen').onclick=guard(openSync);
-  $('#syncFix').onclick=guard(()=>{if(!cfgOk()){openSync();return;}S.sync.enabled=true;save();toast('Догружаю недостающие дома в облако…',{dur:5000});syncNow(true,true);});
+  $('#dataOpen').onclick=guard(openDataCheck);
+  $('#syncFix').onclick=guard(()=>{if(!cfgOk()){openSync();return;}S.sync.enabled=true;save();toast('Догружаю недостающие дома…',{dur:5000});syncNow(true,true);});
   $('#stats').addEventListener('click',guard(e=>{
     const t=e.target.closest('[data-stat]');if(!t)return;
     if(t.dataset.stat==='debt'){openDebt();snd('tick');}
@@ -2232,8 +2315,8 @@ function bind(){
     else if(e.key==='2'){S.sec='houses';UI.sel.clear();syncUI();save();renderAll({anim:true});}
     else if(e.key==='3'){S.sec='req';UI.sel.clear();UI.page=60;syncUI();save();renderAll({anim:true});}
   }));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.last>20000)syncNow(false,false);});
-  setInterval(()=>{if(S.sync.enabled&&!document.hidden&&!RT.busy)syncNow(false,false);},20000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.last>25000)syncNow(false,false);});
+  setInterval(()=>{if(S.sync.enabled&&!document.hidden&&!RT.busy)syncNow(false,false);},25000);
   let lastY=0;
   window.addEventListener('scroll',()=>{const y=scrollY;if(y<lastY)return;lastY=y;
     if($('#more').hidden)return;
@@ -2267,7 +2350,7 @@ function init(){
   sndUI();bind();syncUI();renderAll({anim:true});appIcon();
   if(!LA().length&&!LR().length)setTimeout(()=>toast('Журнал пуст. Нажмите «Импорт Excel» и загрузите файлы по домам.',{dur:7000}),600);
   else if(demoCount())setTimeout(()=>toast('В журнале есть демо-данные — они помечены и удаляются одной кнопкой сверху.',{dur:7000}),600);
-  if(S.sync.enabled&&cfgOk())setTimeout(()=>syncNow(false,false),800);
+  if(S.sync.enabled&&cfgOk())setTimeout(()=>syncNow(false,false),900);
 }
 try{init();}catch(e){reportError(e);}
 })();
