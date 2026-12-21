@@ -2,8 +2,8 @@
 <!--
   РЕМЖУРНАЛ · Абоненты (домофон) + Заявки
   Excel «Начисления <улица> <дом> <месяц> <год>.xlsx» → справочник лицевых счетов.
-  Синхронизация GitHub: файл на дом + meta.json с сигнатурой (без лишних записей),
-  запись только при реальном изменении, свежий sha перед каждым PUT, без шторма конфликтов.
+  Синхронизация GitHub v9: контент-адресованные ревизии, запись только при реальных
+  изменениях, свежий sha перед каждым PUT, тихий холостой цикл (1 GET), без шторма конфликтов.
 -->
 <html lang="ru">
 <head>
@@ -461,7 +461,7 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
 .pick .pm{flex:1;min-width:0}
 .pick .pn{font-family:var(--mono);font-weight:700;color:var(--navy-800)}
 .pick .ps{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.log{font-family:var(--mono);font-size:11px;line-height:1.6;background:var(--navy-900);color:#cfe0f0;border-radius:11px;padding:11px 12px;max-height:190px;overflow:auto;margin-top:10px;white-space:pre-wrap;word-break:break-word;scrollbar-width:thin}
+.log{font-family:var(--mono);font-size:11px;line-height:1.6;background:var(--navy-900);color:#cfe0f0;border-radius:11px;padding:11px 12px;max-height:200px;overflow:auto;margin-top:10px;white-space:pre-wrap;word-break:break-word;scrollbar-width:thin}
 #sbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:210;background:linear-gradient(90deg,var(--amber),var(--cyan),var(--magenta),var(--amber));background-size:300% 100%;animation:ss 1.1s linear infinite}
 @keyframes ss{from{background-position:0 0}to{background-position:300% 0}}
 @media(max-width:1240px){#stats{grid-template-columns:1fr 1fr}.rep{grid-template-columns:1fr 1fr}}
@@ -604,8 +604,8 @@ details.setup ol{margin:9px 0 0 17px;line-height:1.65}
 
  <div class="bar" id="syncWarn" hidden>
   <span class="bi"><svg class="ic"><use href="#i-alert"/></svg></span>
-  <span class="bt"><b>Синхронизация неполная</b><span id="syncWarnTxt"></span></span>
-  <button class="btn btn-n sm" id="syncFix"><svg class="ic sm"><use href="#i-tool"/></svg>Досинхронизировать</button>
+  <span class="bt"><b>Синхронизация требует внимания</b><span id="syncWarnTxt"></span></span>
+  <button class="btn btn-n sm" id="syncFix"><svg class="ic sm"><use href="#i-tool"/></svg>Проверить и починить</button>
   <button class="btn btn-g sm" id="syncOpen">Подробно</button>
  </div>
 
@@ -703,16 +703,21 @@ const pNum=v=>{if(v===null||v===undefined||v==='')return NaN;if(typeof v==='numb
 const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const HUES=['#e5343f','#ff9f1c','#d62f92','#0d9be0','#7c4dff','#12a05c'];
-const strip=o=>{const c=Object.assign({},o);delete c._h;return c;};
+const canon=v=>{if(v===null||typeof v!=='object')return v;if(Array.isArray(v))return v.map(canon);
+ const o={};Object.keys(v).sort().forEach(k=>{if(v[k]!==undefined)o[k]=canon(v[k]);});return o;};
+const jsonOf=o=>JSON.stringify(canon(o));
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return (h>>>0).toString(36)+s.length.toString(36);};
+const clean=o=>{const c=Object.assign({},o);delete c._h;delete c.dirty;return c;};
+const JITTER=Math.floor(Math.random()*6000);
 
 let S={sec:'acc',accounts:[],houses:[],records:[],views:[],
  fAcc:{deb:false,house:'all',off:false,nc:false,pos:false},
  fReq:{status:'all',payment:'all',date:'all',deb:false},
  qAcc:'',qReq:'',qHouse:'',
  prefs:{sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},
- sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[],metaSig:'',reqSig:''}};
+ sync:{owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,lastTry:0,backoff:0,fails:0,diag:null,log:[],metaSig:'',metaAt:0,files:{},reqRev:''}};
 const UI={sel:new Set(),page:60,dk:null,did:null,flash:null,anim:true,refocus:null,noClick:0,warned:false};
-const RT={busy:false,status:'off',phase:'',done:0,total:0};
+const RT={busy:false,status:'off',phase:'',done:0,total:0,idle:false};
 const LA=()=>S.accounts.filter(a=>!a.deleted);
 const LH=()=>S.houses.filter(h=>!h.deleted);
 const LR=()=>S.records.filter(r=>!r.deleted);
@@ -734,14 +739,19 @@ const vis=o=>!(S.prefs.hideDemo&&o.demo);
 const curPeriod=()=>{const a=LA().filter(x=>!x.demo)[0]||LA()[0];if(a&&a.period)return a.period;const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1);};
 const houseFile=h=>h.file||('houses/'+h.id+'.json');
 const badTariffs=()=>LA().filter(a=>a.tariffFix);
+const housePayload=hid=>({house:clean(H(hid)),accounts:S.accounts.filter(a=>a.houseId===hid).map(clean)});
+const houseRev=hid=>hash(jsonOf(housePayload(hid)));
+const reqPayload=()=>({records:S.records.map(clean)});
+const reqRev=()=>hash(jsonOf(reqPayload()));
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{accounts:S.accounts.map(strip),records:S.records.map(strip),sync:Object.assign({},S.sync,{log:(S.sync.log||[]).slice(-40)})})));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{accounts:S.accounts.map(clean),records:S.records.map(clean),sync:Object.assign({},S.sync,{log:(S.sync.log||[]).slice(-40)})})));}catch(e){if(!UI.warned){UI.warned=true;toast('Не удалось сохранить на устройстве — хранилище переполнено',{type:'error'});}}}
 function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return false;const s=JSON.parse(raw);if(!s||!Array.isArray(s.accounts))return false;
  S=Object.assign({},S,s);
  S.prefs=Object.assign({sortAcc:'debt',sortReq:'manual',density:'cozy',sound:true,hideDemo:false,lastExport:0},s.prefs||{});
  S.fAcc=Object.assign({deb:false,house:'all',off:false,nc:false,pos:false},s.fAcc||{});
  S.fReq=Object.assign({status:'all',payment:'all',date:'all',deb:false},s.fReq||{});
- S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,shas:{},fails:0,diag:null,log:[],metaSig:'',reqSig:''},s.sync||{});
+ S.sync=Object.assign({owner:'',repo:'',branch:'main',token:'',enabled:false,last:0,lastTry:0,backoff:0,fails:0,diag:null,log:[],metaSig:'',metaAt:0,files:{},reqRev:''},s.sync||{});
+ if(!S.sync.files||typeof S.sync.files!=='object')S.sync.files={};
  S.houses=Array.isArray(s.houses)?s.houses:[];S.records=Array.isArray(s.records)?s.records:[];S.views=Array.isArray(s.views)?s.views:[];
  if(!['acc','houses','req'].includes(S.sec))S.sec='acc';
  S.accounts.forEach(a=>{a.dirty=!!a.dirty;a.deleted=!!a.deleted;if(a.manualDeb===undefined)a.manualDeb=null;});
@@ -844,7 +854,7 @@ function seed(){
   return{houses:hs,accounts:as,records:rs};
 }
 function purgeDemo(silent){
-  const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
+  const sa=S.accounts.map(clean),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(clean);
   let n=0;
   S.accounts.forEach(a=>{if(a.demo&&!a.deleted){a.deleted=true;touch(a);n++;UI.sel.delete(a.id);}});
   S.houses.forEach(h=>{if(h.demo&&!h.deleted){h.deleted=true;touch(h);}});
@@ -987,8 +997,8 @@ function houseCard(h){
   const tmin=tars.length?Math.min.apply(null,tars):0,tmax=tars.length?Math.max.apply(null,tars):0;
   const open=LR().filter(r=>as.some(a=>a.id===r.accountId)&&!r.done&&vis(r)).length;
   const per=(as[0]&&as[0].period)||h.period;
-  const dg2=S.sync.diag&&S.sync.diag.houses?S.sync.diag.houses.find(x=>x.id===h.id):null;
-  const cloud=!S.sync.enabled?'':dg2?(dg2.remote===null?'<span class="tag off">нет в облаке</span>':'<span class="tag on">в облаке '+dg2.remote+'</span>'):'';
+  const st=S.sync.files[houseFile(h)];
+  const cloud=!S.sync.enabled?'':(h.dirty||as.some(a=>a.dirty))?'<span class="tag nc">к отправке</span>':st?'<span class="tag on">в облаке</span>':'<span class="tag off">не отправлен</span>';
   const fixed=as.filter(a=>a.tariffFix).length;
   return '<article class="hcard" data-hid="'+h.id+'" tabindex="0" role="button">'
    +'<h4>'+esc(h.street)+(h.num?', '+esc(h.num):'')+(h.demo?' <span class="tag demo">демо</span>':'')+'</h4><div class="hs">'+periodLabel(per)+' · '+esc(h.source||'файл не указан')+'</div>'
@@ -1150,13 +1160,14 @@ function renderBulk(){
   $('#bulkAcc').hidden=S.sec!=='acc';$('#bulkReq').hidden=S.sec!=='req';
 }
 function cfgOk(){const s=S.sync;return !!(s.owner&&s.repo&&s.token);}
+const pendingCount=()=>S.accounts.filter(a=>a.dirty).length+S.records.filter(r=>r.dirty).length+S.houses.filter(h=>h.dirty).length;
 function syncState(){
   const s=S.sync,d=s.diag;
   if(!cfgOk())return (s.owner||s.repo||s.token)?'setup':'off';
   if(!s.enabled)return 'off';
   if(RT.busy)return 'busy';
-  if(d&&d.partial)return 'warn';
-  if(s.fails>=2)return 'err';
+  if(d&&d.errors&&d.errors.length)return 'warn';
+  if(s.fails>=3)return 'err';
   return 'ok';
 }
 function syncText(){
@@ -1164,9 +1175,9 @@ function syncText(){
   if(!cfgOk())return 'Заполните владельца, репозиторий и токен';
   if(!s.enabled)return 'Синхронизация выключена';
   if(RT.busy)return RT.phase+(RT.total?' '+RT.done+'/'+RT.total:'');
-  if(d&&d.partial)return 'Неполно: домов в облаке '+d.remoteHouses+' из '+d.localHouses;
-  if(s.fails>=2)return 'Ошибка связи — повторяем';
-  if(s.last)return 'Синхр. в '+fDT(s.last).slice(-5);
+  if(d&&d.errors&&d.errors.length)return 'Есть ошибки — откройте подробности';
+  if(s.fails>=3)return 'Нет связи — повторяем реже';
+  if(s.last)return 'Синхр. '+fDT(s.last).slice(-5)+(RT.idle?' · без изменений':'');
   return 'Включена, ещё не синхронизировано';
 }
 function renderSync(){
@@ -1178,15 +1189,11 @@ function renderSync(){
   const gl=$('#gLabel');if(gl)gl.textContent=(S.sync.owner&&S.sync.repo)?S.sync.owner+'/'+S.sync.repo:'—';
   $('#sbar').hidden=!RT.busy;
   const d=S.sync.diag,w=$('#syncWarn');
-  const bad=S.sync.enabled&&d&&d.partial;
+  const bad=S.sync.enabled&&((d&&d.errors&&d.errors.length)||S.sync.fails>=3);
   w.hidden=!bad;
-  if(bad){
-    const miss=(d.houses||[]).filter(x=>x.remote===null).map(x=>x.name);
-    $('#syncWarnTxt').textContent='В облаке '+(d.remoteHouses||0)+' из '+(d.localHouses||0)+' домов'+(miss.length?' · нет файлов: '+miss.join(', '):'')+'. Данные не потеряны — нажмите «Досинхронизировать».';
-  }
+  if(bad)$('#syncWarnTxt').textContent=(d&&d.errors&&d.errors.length?'Ошибок: '+d.errors.length+'. ':'')+'Данные на устройстве целы. Нажмите «Проверить и починить» — недостающее догрузится.';
   const na=LA().filter(vis).length,nh=LH().filter(vis).length,nr=LR().filter(vis).length;
-  const pend=S.accounts.filter(a=>a.dirty).length+S.records.filter(r=>r.dirty).length+S.houses.filter(h=>h.dirty).length;
-  $('#snote').innerHTML='v8.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(S.sync.enabled?'<br>GitHub · к отправке '+pend:'<br>данные только на этом устройстве');
+  $('#snote').innerHTML='v9.0 · '+num(na)+' '+pl(na,'счёт','счета','счетов')+' · '+nh+' '+pl(nh,'дом','дома','домов')+' · '+nr+' '+pl(nr,'заявка','заявки','заявок')+(S.sync.enabled?'<br>GitHub · к отправке '+pendingCount():'<br>данные только на этом устройстве');
 }
 function syncUI(){
   $$('.stab,.tt').forEach(b=>b.classList.toggle('on',b.dataset.sec===S.sec));
@@ -1346,69 +1353,69 @@ function openReq(id,prefAcc){
   +'<div class="fs">Статус</div>'
   +'<div class="swr"><div class="t">Отметка о выполнении<div class="s">работа завершена</div></div><label class="sw"><input type="checkbox" data-f="done"'+(r&&r.done?' checked':'')+'><i></i></label></div>';
   dialog({title:r?'Редактирование заявки':'Новая заявка',icon:'wrench',width:620,body:body,
-    footer:'<button type="button" class="btn btn-g" data-f="cancel">Отмена</button><button type="button" class="btn btn-p" data-f="save">'+ic('check')+'Сохранить заявку</button>',
-    mount:function(root,q,close){
-      let accId=linked?linked.id:null;
-      let pay=(r&&r.payment==='card')?'card':'cash';
-      const F=n=>q('[data-f="'+n+'"]');
-      const err=(n,on)=>{const el=F(n);if(el)el.classList.toggle('bad',on);const e=q('[data-e="'+n+'"]');if(e)e.classList.toggle('on',on);};
-      const showLinked=()=>{
-        const box=F('linked');const a=accId?A(accId):null;
-        if(!a){box.hidden=true;return;}
-        box.hidden=false;box.className='note'+(debtor(a)?' err':' ok');
-        box.innerHTML='Привязан счёт <b>'+esc(a.ls)+'</b> · '+esc(hFull(a))+', кв. '+esc(a.flat||'—')+' · баланс <b>'+signed(a.balance)+'</b>'+(debtor(a)?' · <b>должник (X)</b>':'')+(a.off?' · трубка отключена':'');
-      };
-      const pick=a=>{
-        accId=a.id;const hh=H(a.houseId);
-        F('pick').value=a.ls+' · '+hFull(a)+', кв. '+(a.flat||'—');
-        F('pickList').hidden=true;F('ls').value=a.ls;
-        if(hh){F('street').value=hh.street;F('houseNum').value=hh.num;}
-        F('flat').value=a.flat||'';
-        if(!F('phone').value.trim())F('phone').value=a.phone||'';
-        ['street','houseNum'].forEach(n=>err(n,false));
-        showLinked();snd('tick');
-      };
-      const renderPick=()=>{
-        const box=F('pickList'),s=norm(F('pick').value);
-        if(!s){box.hidden=true;box.innerHTML='';return;}
-        const list=LA().filter(a=>vis(a)&&(a._h||'').includes(s)).slice(0,8);
-        box.hidden=false;
-        box.innerHTML=list.length?list.map(a=>'<button type="button" data-pick="'+a.id+'"><span class="pm"><span class="pn">'+esc(a.ls)+'</span><span class="ps">'+esc(hFull(a))+', кв. '+esc(a.flat||'—')+'</span></span><span class="bal '+(a.balance<0?'neg':'pos')+'" style="font-size:13px">'+signed(a.balance)+'</span>'+(debtor(a)?'<span class="badge deb">'+ic('alert','ic sm')+'</span>':'')+'</button>').join(''):'<button type="button" style="cursor:default;color:var(--ink3)">Не найдено — введите номер вручную</button>';
-      };
-      F('pick').addEventListener('input',()=>{accId=null;F('linked').hidden=true;renderPick();});
-      F('pickList').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(!b)return;const a=A(b.dataset.pick);if(a)pick(a);});
-      F('ls').addEventListener('blur',()=>{if(accId)return;const a=byLs(F('ls').value);if(a)pick(a);});
-      root.addEventListener('mousedown',e=>{if(!e.target.closest('[data-f="pick"]')&&!e.target.closest('[data-f="pickList"]'))F('pickList').hidden=true;});
-      F('phone').addEventListener('blur',()=>{F('phone').value=fmtPhone(F('phone').value);});
-      F('paid').addEventListener('change',()=>{F('paidB').classList.toggle('open',F('paid').checked);snd('tick');});
-      q('[data-f="seg"]').addEventListener('click',e=>{const l=e.target.closest('[data-pay]');if(!l)return;
-        pay=l.dataset.pay;q('[data-f="seg"]').querySelectorAll('label').forEach(x=>x.classList.toggle('on',x.dataset.pay===pay));snd('tick');});
-      root.querySelectorAll('[data-q]').forEach(b=>b.addEventListener('click',()=>{F('date').value=b.dataset.q===''?'':addDays(today(),+b.dataset.q);snd('tick');}));
-      ['street','houseNum','problem','cost'].forEach(n=>F(n).addEventListener('input',()=>err(n,false)));
-      q('[data-f="cancel"]').addEventListener('click',close);
-      if(linked){F('pick').value=linked.ls+' · '+hFull(linked)+', кв. '+(linked.flat||'—');showLinked();}
-      q('[data-f="save"]').addEventListener('click',guard(()=>{
-        const street=F('street').value.trim(),houseNum=F('houseNum').value.trim(),problem=F('problem').value.trim();
-        const paid=F('paid').checked,cost=pNum(F('cost').value);
-        let bad=null;
-        err('street',!street);if(!street)bad='street';
-        err('houseNum',!houseNum);if(!houseNum)bad=bad||'houseNum';
-        err('problem',!problem);if(!problem)bad=bad||'problem';
-        const cb=paid&&(!isFinite(cost)||cost<=0);err('cost',cb);if(cb)bad=bad||'cost';
-        if(bad){F(bad).focus();snd('err');toast('Заполните отмеченные поля',{type:'error'});return;}
-        let ls=dg(F('ls').value);
-        if(accId){const a=A(accId);if(a)ls=a.ls;}else if(ls){const a=byLs(ls);if(a)accId=a.id;}
-        const now=Date.now();
-        const data={street:street,houseNum:houseNum,flat:F('flat').value.trim(),ls:ls,accountId:accId||'',problem:problem,
-          phone:fmtPhone(F('phone').value),visitDate:F('date').value||'',paid:paid,cost:paid?cost:0,payment:paid?pay:null,done:F('done').checked};
-        let rid=r?r.id:null;
-        if(rid){const rec=R(rid);Object.assign(rec,data);rec.demo=false;touch(rec);hayR(rec);}
-        else{rid=uid();const rec=Object.assign({id:rid},data,{demo:false,createdAt:now,updatedAt:now,order:minOrder()-10,deleted:false,dirty:true});hayR(rec);S.records.push(rec);}
-        close();S.sec='req';UI.page=60;
-        commit({flash:rid,anim:true});snd('save');
-        toast(r?'Заявка обновлена':'Заявка создана и добавлена в журнал',{type:'success'});
-      }));
-    }});
+   footer:'<button type="button" class="btn btn-g" data-f="cancel">Отмена</button><button type="button" class="btn btn-p" data-f="save">'+ic('check')+'Сохранить заявку</button>',
+   mount:function(root,q,close){
+     let accId=linked?linked.id:null;
+     let pay=(r&&r.payment==='card')?'card':'cash';
+     const F=n=>q('[data-f="'+n+'"]');
+     const err=(n,on)=>{const el=F(n);if(el)el.classList.toggle('bad',on);const e=q('[data-e="'+n+'"]');if(e)e.classList.toggle('on',on);};
+     const showLinked=()=>{
+       const box=F('linked');const a=accId?A(accId):null;
+       if(!a){box.hidden=true;return;}
+       box.hidden=false;box.className='note'+(debtor(a)?' err':' ok');
+       box.innerHTML='Привязан счёт <b>'+esc(a.ls)+'</b> · '+esc(hFull(a))+', кв. '+esc(a.flat||'—')+' · баланс <b>'+signed(a.balance)+'</b>'+(debtor(a)?' · <b>должник (X)</b>':'')+(a.off?' · трубка отключена':'');
+     };
+     const pick=a=>{
+       accId=a.id;const hh=H(a.houseId);
+       F('pick').value=a.ls+' · '+hFull(a)+', кв. '+(a.flat||'—');
+       F('pickList').hidden=true;F('ls').value=a.ls;
+       if(hh){F('street').value=hh.street;F('houseNum').value=hh.num;}
+       F('flat').value=a.flat||'';
+       if(!F('phone').value.trim())F('phone').value=a.phone||'';
+       ['street','houseNum'].forEach(n=>err(n,false));
+       showLinked();snd('tick');
+     };
+     const renderPick=()=>{
+       const box=F('pickList'),s=norm(F('pick').value);
+       if(!s){box.hidden=true;box.innerHTML='';return;}
+       const list=LA().filter(a=>vis(a)&&(a._h||'').includes(s)).slice(0,8);
+       box.hidden=false;
+       box.innerHTML=list.length?list.map(a=>'<button type="button" data-pick="'+a.id+'"><span class="pm"><span class="pn">'+esc(a.ls)+'</span><span class="ps">'+esc(hFull(a))+', кв. '+esc(a.flat||'—')+'</span></span><span class="bal '+(a.balance<0?'neg':'pos')+'" style="font-size:13px">'+signed(a.balance)+'</span>'+(debtor(a)?'<span class="badge deb">'+ic('alert','ic sm')+'</span>':'')+'</button>').join(''):'<button type="button" style="cursor:default;color:var(--ink3)">Не найдено — введите номер вручную</button>';
+     };
+     F('pick').addEventListener('input',()=>{accId=null;F('linked').hidden=true;renderPick();});
+     F('pickList').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(!b)return;const a=A(b.dataset.pick);if(a)pick(a);});
+     F('ls').addEventListener('blur',()=>{if(accId)return;const a=byLs(F('ls').value);if(a)pick(a);});
+     root.addEventListener('mousedown',e=>{if(!e.target.closest('[data-f="pick"]')&&!e.target.closest('[data-f="pickList"]'))F('pickList').hidden=true;});
+     F('phone').addEventListener('blur',()=>{F('phone').value=fmtPhone(F('phone').value);});
+     F('paid').addEventListener('change',()=>{F('paidB').classList.toggle('open',F('paid').checked);snd('tick');});
+     q('[data-f="seg"]').addEventListener('click',e=>{const l=e.target.closest('[data-pay]');if(!l)return;
+       pay=l.dataset.pay;q('[data-f="seg"]').querySelectorAll('label').forEach(x=>x.classList.toggle('on',x.dataset.pay===pay));snd('tick');});
+     root.querySelectorAll('[data-q]').forEach(b=>b.addEventListener('click',()=>{F('date').value=b.dataset.q===''?'':addDays(today(),+b.dataset.q);snd('tick');}));
+     ['street','houseNum','problem','cost'].forEach(n=>F(n).addEventListener('input',()=>err(n,false)));
+     q('[data-f="cancel"]').addEventListener('click',close);
+     if(linked){F('pick').value=linked.ls+' · '+hFull(linked)+', кв. '+(linked.flat||'—');showLinked();}
+     q('[data-f="save"]').addEventListener('click',guard(()=>{
+       const street=F('street').value.trim(),houseNum=F('houseNum').value.trim(),problem=F('problem').value.trim();
+       const paid=F('paid').checked,cost=pNum(F('cost').value);
+       let bad=null;
+       err('street',!street);if(!street)bad='street';
+       err('houseNum',!houseNum);if(!houseNum)bad=bad||'houseNum';
+       err('problem',!problem);if(!problem)bad=bad||'problem';
+       const cb=paid&&(!isFinite(cost)||cost<=0);err('cost',cb);if(cb)bad=bad||'cost';
+       if(bad){F(bad).focus();snd('err');toast('Заполните отмеченные поля',{type:'error'});return;}
+       let ls=dg(F('ls').value);
+       if(accId){const a=A(accId);if(a)ls=a.ls;}else if(ls){const a=byLs(ls);if(a)accId=a.id;}
+       const now=Date.now();
+       const data={street:street,houseNum:houseNum,flat:F('flat').value.trim(),ls:ls,accountId:accId||'',problem:problem,
+         phone:fmtPhone(F('phone').value),visitDate:F('date').value||'',paid:paid,cost:paid?cost:0,payment:paid?pay:null,done:F('done').checked};
+       let rid=r?r.id:null;
+       if(rid){const rec=R(rid);Object.assign(rec,data);rec.demo=false;touch(rec);hayR(rec);}
+       else{rid=uid();const rec=Object.assign({id:rid},data,{demo:false,createdAt:now,updatedAt:now,order:minOrder()-10,deleted:false,dirty:true});hayR(rec);S.records.push(rec);}
+       close();S.sec='req';UI.page=60;
+       commit({flash:rid,anim:true});snd('save');
+       toast(r?'Заявка обновлена':'Заявка создана и добавлена в журнал',{type:'success'});
+     }));
+   }});
 }
 
 /* ---------- редактор счёта ---------- */
@@ -1503,16 +1510,14 @@ function openDebt(){
 }
 function openDataCheck(){
   const bad=badTariffs();
-  const byHouse=new Map();
-  bad.forEach(a=>{const k=hFull(a)||'—';if(!byHouse.has(k))byHouse.set(k,[]);byHouse.get(k).push(a);});
   const body='<div class="note'+(bad.length?' warn':' ok')+'" style="margin-top:0">'+(bad.length
-    ?'В файле у этих счетов в колонке «Тариф» стояли значения, не похожие на абонплату (например, итог или баланс). Приложение подставило <b>типичный тариф дома</b> и сохранило исходное число. Долги и балансы при этом не менялись — они берутся из файла как есть.'
+    ?'В файле у этих счетов в колонке «Тариф» стояли значения, не похожие на абонплату (например, итог или баланс). Приложение подставило <b>типичный тариф дома</b> и сохранило исходное число. Долги и балансы при этом не менялись.'
     :'Подозрительных тарифов не найдено. Все значения похожи на реальную абонплату.')+'</div>'
    +(bad.length?'<div class="prev"><table><thead><tr><th>ЛС</th><th>Дом</th><th>Кв.</th><th>В файле</th><th>Подставлено</th></tr></thead><tbody>'
      +bad.slice(0,200).map(a=>'<tr><td class="n">'+esc(a.ls)+'</td><td>'+esc(hFull(a))+'</td><td>'+esc(a.flat||'—')+'</td><td class="w">'+num(a.tariffRaw)+' ₽</td><td class="pos">'+num(a.tariff)+' ₽</td></tr>').join('')
      +'</tbody></table></div>':'');
   dialog({title:'Проверка тарифов',icon:'tool',width:720,body:body,
-   footer:'<button type="button" class="btn btn-g" data-f="x">Закрыть</button>'+(bad.length?'<button type="button" class="btn btn-n" data-f="raw">Вернуть значения из файла</button><button class="btn btn-p" data-f="ok">'+ic('check')+'Оставить исправленное</button>':''),
+   footer:'<button type="button" class="btn btn-g" data-f="x">Закрыть</button>'+(bad.length?'<button type="button" class="btn btn-n" data-f="raw">Вернуть значения из файла</button><button type="button" class="btn btn-p" data-f="ok">'+ic('check')+'Оставить исправленное</button>':''),
    mount:function(root,q,close){
      q('[data-f="x"]').addEventListener('click',close);
      const okb=q('[data-f="ok"]');if(okb)okb.addEventListener('click',guard(()=>{bad.forEach(a=>{a.tariffFix=false;delete a.tariffRaw;touch(a);});commit();close();snd('save');toast('Исправленные тарифы приняты',{type:'success'});}));
@@ -1688,7 +1693,7 @@ function openImport(){
        F('note').className='note'+(missing?' err':(tf?' warn':''));
        F('note').innerHTML=missing?'<b>Укажите улицу</b> для каждого файла — она обязательна и берётся из имени файла.'
         :'Распознано <b>'+total+'</b> '+pl(total,'счёт','счета','счетов')+' в <b>'+ok.length+'</b> '+pl(ok.length,'файле','файлах','файлах')+' · должников по «X»: <b>'+debtors+'</b> · сумма долга: <b>'+money(sumDebt)+'</b>'+(skip?' · пропущено служебных строк: '+skip:'')
-        +(tf?'<br><b>* '+tf+' '+pl(tf,'тариф','тарифа','тарифов')+'</b> в файле выглядели недостоверно — подставлен типичный тариф дома. Исходные числа сохранятся в карточке.':'')
+        +(tf?'<br><b>* '+tf+' '+pl(tf,'тариф','тарифа','тарифов')+'</b> в файле выглядели недостоверно — подставлен типичный тариф дома.':'')
         +'<br>Баланс, начислено и оплачено берутся из файла как есть.';
        F('run').innerHTML=ic('check')+'Импортировать '+total+' '+pl(total,'счёт','счета','счетов');
      };
@@ -1723,7 +1728,7 @@ function openImport(){
      F('run').addEventListener('click',guard(async()=>{
        const ok=files.filter(f=>!f.error&&f.street.trim());if(!ok.length)return;
        const upd=F('upd').checked,prune=F('prune').checked,killDemo=F('demo').checked&&demoCount()>0,fixTar=F('tar').checked;
-       const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
+       const sa=S.accounts.map(clean),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(clean);
        F('prog').hidden=false;F('prog').querySelector('i').style.width='0%';F('run').disabled=true;
        if(killDemo)purgeDemo(true);
        let added=0,updated=0,debtors=0,removed=0,skipped=0,tarFixed=0,firstHouse='';
@@ -1767,7 +1772,7 @@ function openImport(){
        commit({anim:true});snd('imp');
        pushUndo('Импорт: +'+added+' / обновлено '+updated,()=>{S.accounts=sa;S.houses=sh;S.records=sr;S.accounts.forEach(hayA);S.records.forEach(hayR);commit({anim:true});});
        toast('Импорт завершён: '+added+' новых, '+updated+' обновлено'+(tarFixed?' · тарифов исправлено '+tarFixed:'')+(killDemo?' · демо удалено':''),{type:'success',dur:6000});
-       if(S.sync.enabled)setTimeout(()=>syncNow(true,false),400);
+       if(S.sync.enabled)setTimeout(()=>syncNow(true,false),500);
      }));
      render();
    }});
@@ -1808,7 +1813,7 @@ function openBackup(){
      root.addEventListener('click',guard(e=>{
        const b=e.target.closest('[data-b]');if(!b)return;
        const k=b.dataset.b;
-       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:8,exportedAt:Date.now(),houses:LH(),accounts:LA().map(strip),records:LR().map(strip)},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
+       if(k==='json'){dl('remjournal-'+stamp()+'.json',JSON.stringify({app:'remjournal',version:9,exportedAt:Date.now(),houses:LH(),accounts:LA().map(clean),records:LR().map(clean)},null,1),'application/json');S.prefs.lastExport=Date.now();save();toast('Полная копия сохранена',{type:'success'});snd('save');}
        else if(k==='acc'){dl('abonenty-'+stamp()+'.csv',accCsv(LA().filter(vis)),'text/csv;charset=utf-8');S.prefs.lastExport=Date.now();save();toast('Абоненты выгружены в CSV',{type:'success'});snd('save');}
        else if(k==='deb'){const list=LA().filter(a=>vis(a)&&debtor(a));dl('dolzhniki-'+stamp()+'.csv',accCsv(list),'text/csv;charset=utf-8');toast('Должников выгружено: '+list.length,{type:'success'});snd('save');}
        else if(k==='req'){dl('zayavki-'+stamp()+'.csv',reqCsv(),'text/csv;charset=utf-8');toast('Заявки выгружены',{type:'success'});snd('save');}
@@ -1819,7 +1824,7 @@ function openBackup(){
    }});
 }
 function wipeAll(){
-  const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
+  const sa=S.accounts.map(clean),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(clean);
   S.accounts.forEach(a=>{if(!a.deleted){a.deleted=true;touch(a);}});
   S.houses.forEach(h=>{if(!h.deleted){h.deleted=true;touch(h);}});
   S.records.forEach(r=>{if(!r.deleted){r.deleted=true;touch(r);}});
@@ -1840,13 +1845,14 @@ function readJson(file){
       footer:'<button type="button" class="btn btn-g" data-f="x">Отмена</button><button type="button" class="btn btn-n" data-f="merge">Добавить</button><button type="button" class="btn btn-d" data-f="repl">Заменить всё</button>',
       mount:function(root,q,close){
         const apply=mode=>{
-          const sa=S.accounts.map(strip),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(strip);
+          const sa=S.accounts.map(clean),sh=S.houses.map(h=>Object.assign({},h)),sr=S.records.map(clean);
           if(mode==='replace'){S.accounts=accs;S.houses=hs;S.records=rs;}
           else{hs.forEach(h=>{if(!H(h.id))S.houses.push(h);});
             accs.forEach(a=>{const e=A(a.id);if(!e)S.accounts.push(a);else if(a.updatedAt>=e.updatedAt)Object.assign(e,a);});
             rs.forEach(r=>{const e=R(r.id);if(!e)S.records.push(r);else if(r.updatedAt>=e.updatedAt)Object.assign(e,r);});}
           S.accounts.forEach(hayA);S.records.forEach(hayR);
-          UI.sel.clear();S.fAcc.house='all';close();commit({anim:true});snd('save');
+          UI.sel.clear();S.fAcc.house='all';S.sync.metaSig='';S.sync.files={};
+          close();commit({anim:true});snd('save');
           pushUndo((mode==='replace'?'База заменена':'Добавлено')+': '+accs.length+' счетов',()=>{S.accounts=sa;S.houses=sh;S.records=sr;S.accounts.forEach(hayA);S.records.forEach(hayR);commit({anim:true});});
         };
         q('[data-f="x"]').addEventListener('click',close);
@@ -1858,7 +1864,7 @@ function readJson(file){
   rd.readAsText(file);
 }
 
-/* ---------- GitHub ---------- */
+/* ---------- GitHub v9 ---------- */
 const GH='https://api.github.com';
 const hdr=()=>({Authorization:'Bearer '+S.sync.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
 function b64e(s){const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i++)x+=String.fromCharCode(b[i]);return btoa(x);}
@@ -1886,7 +1892,7 @@ async function gh(path,opts,attempt,allowRetry){
     const rate=(st===403||st===429)&&(/rate limit/i.test(e.body||'')||e.retryAfter>0);
     const transient=!st||st>=500||e.name==='AbortError';
     if(allowRetry!==false&&(rate||transient)&&attempt<3){
-      const wait=rate?Math.max(1500,(e.retryAfter?e.retryAfter*1000:2500*(attempt+1))):900*(attempt+1);
+      const wait=rate?Math.max(2000,(e.retryAfter?e.retryAfter*1000:3000*(attempt+1))):1000*(attempt+1);
       await sleep(wait);return gh(path,opts,attempt+1,allowRetry);
     }
     throw e;
@@ -1898,29 +1904,33 @@ async function ghRead(path){
   try{const r=await gh(repoPath(path));const j=await r.json();
     let text=j.content?b64d(j.content):null;
     if(text===null&&j.git_url){const b=await (await gh(j.git_url)).json();text=b64d(b.content);}
-    S.sync.shas[path]=j.sha;
-    return {sha:j.sha,text:text,data:text?JSON.parse(text):null};
-  }catch(e){if(e.status===404){S.sync.shas[path]='';return null;}throw e;}
+    return {sha:j.sha,data:text?JSON.parse(text):null};
+  }catch(e){if(e.status===404)return null;throw e;}
 }
-async function ghGet(path){const r=await ghRead(path);return r?r.data:null;}
-async function ghWrite(path,data){
-  const json=JSON.stringify(data);
+async function ghWrite(path,payload){
+  const json=jsonOf(payload),rev=hash(json);
+  const known=S.sync.files[path];
+  if(known&&known.rev===rev&&known.ok)return 'skip';
   let lastErr=null;
   for(let attempt=0;attempt<3;attempt++){
     let sha='';
     try{
       const cur=await ghRead(path);
-      if(cur){sha=cur.sha;if(cur.text===json)return 'skip';}
-    }catch(e){if(e.status!==404){lastErr=e;await sleep(600*(attempt+1));continue;}}
+      if(cur){sha=cur.sha;
+        if(cur.data&&hash(jsonOf(cur.data))===rev){S.sync.files[path]={rev:rev,sha:sha,ok:true,at:Date.now()};return 'skip';}
+      }
+    }catch(e){lastErr=e;await sleep(700*(attempt+1));continue;}
     const body={message:'РемЖурнал · '+path,content:b64e(json),branch:S.sync.branch};
     if(sha)body.sha=sha;
     try{
       const r=await gh('/repos/'+S.sync.owner+'/'+S.sync.repo+'/contents/'+enc(path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},0,false);
-      const j=await r.json();if(j.content&&j.content.sha)S.sync.shas[path]=j.content.sha;
+      const j=await r.json();
+      S.sync.files[path]={rev:rev,sha:(j.content&&j.content.sha)||sha,ok:true,at:Date.now()};
       return 'ok';
     }catch(e){
       lastErr=e;
-      if(e.status===409||e.status===422||e.status===404||!e.status||e.status>=500){await sleep(500+attempt*700);continue;}
+      const st=e.status||0;
+      if(st===409||st===422||st===404||!st||st>=500){await sleep(700+attempt*900);continue;}
       throw e;
     }
   }
@@ -1936,153 +1946,179 @@ function mergeList(local,remote){
   });
   return ch;
 }
-function metaFromLocal(){
-  return S.houses.map(h=>({id:h.id,name:h.name,file:houseFile(h),deleted:!!h.deleted,count:S.accounts.filter(a=>a.houseId===h.id&&!a.deleted).length,updatedAt:+h.updatedAt||0}));
+function metaEntries(){
+  return S.houses.map(h=>({id:h.id,name:h.name,file:houseFile(h),deleted:!!h.deleted,rev:(S.sync.files[houseFile(h)]||{}).rev||houseRev(h.id)}));
 }
 function unionMeta(remote){
   const map=new Map();
   ((remote&&remote.houses)||[]).forEach(h=>{if(h&&h.id)map.set(h.id,Object.assign({},h));});
-  metaFromLocal().forEach(h=>{
+  metaEntries().forEach(h=>{
     const r=map.get(h.id);
     if(!r){map.set(h.id,h);return;}
-    const lu=+h.updatedAt||0,ru=+r.updatedAt||0;
-    map.set(h.id,Object.assign({},r,h,{file:r.file||h.file,updatedAt:Math.max(lu,ru),deleted:lu>=ru?h.deleted:r.deleted,count:Math.max(h.count||0,r.count||0)}));
+    const lh=H(h.id);
+    const localNewer=lh&&(lh.dirty||(+lh.updatedAt||0)>(+r.updatedAt||0));
+    map.set(h.id,{id:h.id,name:h.name||r.name,file:r.file||h.file,deleted:lh?!!lh.deleted:!!r.deleted,rev:localNewer?h.rev:(r.rev||h.rev)});
   });
   return [...map.values()];
 }
-const sigOf=list=>(list||[]).filter(h=>!h.deleted).map(h=>[h.id,h.name,h.file,h.count].join('~')).sort().join('|')+'#'+(list||[]).filter(h=>h.deleted).map(h=>h.id).sort().join(',');
-const reqSig=()=>S.records.map(r=>r.id+'~'+(+r.updatedAt||0)+(r.deleted?'~d':'')).sort().join('|');
+const metaSig=(list,rr)=>(list||[]).map(h=>[h.id,h.name,h.file,h.deleted?'d':'',h.rev].join('~')).sort().join('|')+'#'+(rr||'');
 async function syncNow(manual,repair){
   const s=S.sync;
   if(!s.enabled||RT.busy)return;
   if(!cfgOk()){RT.status='setup';renderSync();if(manual)toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}
-  RT.busy=true;RT.done=0;RT.total=0;RT.phase='Связь с GitHub';renderSync();
-  const diag={at:Date.now(),houses:[],errors:[],localHouses:LH().length,remoteHouses:0,partial:false,pulled:0,pushed:0,skipped:0};
-  const anyDirty=S.accounts.some(a=>a.dirty)||S.houses.some(h=>h.dirty)||S.records.some(r=>r.dirty);
-  logSync((repair?'проверка и починка':'синхронизация')+' начата');
+  RT.busy=true;RT.done=0;RT.total=0;RT.idle=false;RT.phase='Связь с GitHub';renderSync();
+  s.lastTry=Date.now();
+  const diag={at:Date.now(),houses:[],errors:[],localHouses:LH().length,remoteHouses:0,pulled:0,pushed:0,skipped:0,idle:false};
+  const dirtyAcc=S.accounts.some(a=>a.dirty),dirtyHouse=S.houses.some(h=>h.dirty),dirtyReq=S.records.some(r=>r.dirty);
+  const anyDirty=dirtyAcc||dirtyHouse||dirtyReq;
+  if(anyDirty||repair)logSync(repair?'проверка и починка':'отправка изменений');
   try{
     let meta=null;
-    try{meta=await ghGet('meta.json');}catch(e){diag.errors.push('meta.json: '+(e.message||e));}
+    try{const m=await ghRead('meta.json');meta=m?m.data:null;}
+    catch(e){diag.errors.push('meta.json: '+(e.message||e));}
+    const remoteSig=metaSig(meta&&meta.houses,meta&&meta.reqRev);
+    const freshWrite=Date.now()-(s.metaAt||0)<45000;
+    if(!repair&&!anyDirty&&meta&&remoteSig===s.metaSig){
+      RT.idle=true;diag.idle=true;diag.remoteHouses=(meta.houses||[]).filter(h=>!h.deleted).length;
+      diag.localHouses=LH().length;
+      diag.houses=LH().map(h=>({id:h.id,name:h.name,local:S.accounts.filter(a=>a.houseId===h.id&&!a.deleted).length,state:'ok'}));
+      s.diag=diag;s.last=Date.now();s.fails=0;s.backoff=0;RT.status='ok';save();renderAll();
+      logSync('без изменений');
+      if(manual)toast('Всё уже синхронизировано — изменений нет',{type:'success',dur:3500});
+      return;
+    }
     const union=unionMeta(meta);
-    const remoteSig=sigOf(meta&&meta.houses);
-    const localSig=sigOf(union);
-    const needPull=repair||anyDirty||remoteSig!==s.metaSig||!meta;
-    const remoteOk=new Set();
-    RT.total=(needPull?union.length:0)+1;RT.phase=needPull?'Загрузка домов':'Проверка';renderSync();
+    const needPull=repair||anyDirty||!meta||remoteSig!==s.metaSig;
+    const remoteRev=new Map();((meta&&meta.houses)||[]).forEach(h=>{if(h&&h.id)remoteRev.set(h.id,h.rev);});
+    RT.total=(needPull?union.length:0)+1;RT.phase=needPull?'Сверка домов':'Проверка';renderSync();
+    const missing=new Set();
     if(needPull){
       for(const hm of union){
         const path=hm.file||('houses/'+hm.id+'.json');
-        const rec={id:hm.id,name:(H(hm.id)&&H(hm.id).name)||hm.name||'—',local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:null,state:'ok'};
+        const local=H(hm.id);
+        const rec={id:hm.id,name:(local&&local.name)||hm.name||'—',local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,state:'ok'};
+        const known=s.files[path];
+        const localRev=local?houseRev(hm.id):null;
+        const sameRemote=known&&known.rev===hm.rev&&known.ok;
+        if(sameRemote&&local&&localRev===known.rev&&!repair){
+          diag.skipped++;diag.houses.push(rec);RT.done++;renderSync();continue;
+        }
         try{
-          const data=await ghGet(path);
-          if(data){
-            remoteOk.add(hm.id);
-            rec.remote=(data.accounts||[]).filter(a=>!a.deleted).length;
-            if(data.house){
-              const l=H(data.house.id);
-              if(!l)S.houses.push(Object.assign({},data.house,{dirty:false}));
-              else if((+data.house.updatedAt||0)>=(+l.updatedAt||0)&&!l.dirty)Object.assign(l,data.house,{dirty:false});
+          const r=await ghRead(path);
+          if(r&&r.data){
+            const rev=hash(jsonOf(r.data));
+            s.files[path]={rev:rev,sha:r.sha,ok:true,at:Date.now()};
+            if(r.data.house){
+              const l=H(r.data.house.id);
+              if(!l)S.houses.push(Object.assign({},r.data.house,{dirty:false}));
+              else if((+r.data.house.updatedAt||0)>=(+l.updatedAt||0)&&!l.dirty)Object.assign(l,r.data.house,{dirty:false});
             }
-            if(mergeList(S.accounts,data.accounts))diag.pulled++;
-          }else rec.state='missing';
+            if(mergeList(S.accounts,r.data.accounts))diag.pulled++;
+          }else{rec.state='missing';missing.add(hm.id);}
         }catch(e){rec.state='error';diag.errors.push(rec.name+': '+(e.message||e));}
-        diag.houses.push(rec);
-        RT.done++;renderSync();
-        await sleep(90);
+        diag.houses.push(rec);RT.done++;renderSync();
+        await sleep(80);
       }
     }else{
-      union.filter(h=>!h.deleted).forEach(hm=>{remoteOk.add(hm.id);
-        diag.houses.push({id:hm.id,name:(H(hm.id)&&H(hm.id).name)||hm.name,local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,remote:hm.count,state:'ok'});});
+      union.filter(h=>!h.deleted).forEach(hm=>diag.houses.push({id:hm.id,name:(H(hm.id)&&H(hm.id).name)||hm.name,local:S.accounts.filter(a=>a.houseId===hm.id&&!a.deleted).length,state:'ok'}));
     }
-    const localReqSig=reqSig();
-    const needReqPull=repair||S.records.some(r=>r.dirty)||!meta||meta.reqSig!==s.reqSig;
-    if(needReqPull){
-      try{const rq=await ghGet('requests.json');if(rq&&rq.records)mergeList(S.records,rq.records);s.reqSig=reqSig();}
-      catch(e){diag.errors.push('requests.json: '+(e.message||e));}
+    const localReq=reqRev();
+    if(repair||dirtyReq||!meta||meta.reqRev!==s.reqRev){
+      try{const r=await ghRead('requests.json');
+        if(r&&r.data){mergeList(S.records,r.data.records);s.reqRev=hash(jsonOf(r.data));}
+        else if(!r)s.reqRev='';
+      }catch(e){diag.errors.push('requests.json: '+(e.message||e));}
     }
     RT.done++;RT.phase='Отправка';renderSync();
     S.accounts.forEach(hayA);S.records.forEach(hayR);
     const need=new Set();
     S.accounts.forEach(a=>{if(a.dirty&&a.houseId)need.add(a.houseId);});
     S.houses.forEach(h=>{if(h.dirty)need.add(h.id);});
-    if(needPull)S.houses.forEach(h=>{if(!h.deleted&&!remoteOk.has(h.id))need.add(h.id);});
-    diag.houses.forEach(r=>{if(r.state==='missing'||(r.remote!==null&&r.local>r.remote))need.add(r.id);});
+    missing.forEach(id=>{if(H(id))need.add(id);});
     if(repair)S.houses.forEach(h=>need.add(h.id));
     RT.total+=need.size;renderSync();
     for(const hid of need){
       const h=H(hid);if(!h){RT.done++;continue;}
       const path=houseFile(h);
       try{
-        const res=await ghWrite(path,{house:Object.assign({},h),accounts:S.accounts.filter(a=>a.houseId===hid).map(strip)});
+        const res=await ghWrite(path,housePayload(hid));
         S.accounts.forEach(a=>{if(a.houseId===hid)a.dirty=false;});
         h.dirty=false;h.file=path;
         if(res==='skip')diag.skipped++;else{diag.pushed++;logSync('отправлен '+h.name);}
       }catch(e){diag.errors.push(h.name+': '+(e.message||e));logSync('ОШИБКА '+h.name+' — '+(e.message||e));}
       RT.done++;renderSync();
-      await sleep(320);
+      await sleep(280);
     }
     if(S.records.some(r=>r.dirty)){
-      try{await ghWrite('requests.json',{records:S.records.map(strip)});S.records.forEach(r=>r.dirty=false);s.reqSig=reqSig();logSync('заявки отправлены');}
-      catch(e){diag.errors.push('Заявки: '+(e.message||e));}
+      try{const res=await ghWrite('requests.json',reqPayload());
+        S.records.forEach(r=>r.dirty=false);s.reqRev=reqRev();
+        if(res==='ok')logSync('заявки отправлены');
+      }catch(e){diag.errors.push('Заявки: '+(e.message||e));}
     }
     const finalList=unionMeta(meta);
-    const finalSig=sigOf(finalList);
+    const finalSig=metaSig(finalList,s.reqRev);
     if(finalSig!==remoteSig||!meta){
-      try{await ghWrite('meta.json',{app:'remjournal',version:8,updatedAt:Date.now(),reqSig:s.reqSig,houses:finalList});logSync('meta.json обновлён: '+finalList.filter(h=>!h.deleted).length+' домов');}
-      catch(e){diag.errors.push('meta.json: '+(e.message||e));}
-    }
-    s.metaSig=finalSig;
+      if(freshWrite&&!anyDirty&&!repair){
+        s.metaSig=finalSig;
+      }else{
+        try{await ghWrite('meta.json',{app:'remjournal',version:9,updatedAt:Date.now(),reqSig:s.reqRev,houses:finalList});
+          s.metaSig=finalSig;s.metaAt=Date.now();
+          logSync('meta.json обновлён: '+finalList.filter(h=>!h.deleted).length+' домов');
+        }catch(e){diag.errors.push('meta.json: '+(e.message||e));}
+      }
+    }else s.metaSig=remoteSig;
     diag.remoteHouses=finalList.filter(h=>!h.deleted).length;
     diag.localHouses=LH().length;
-    diag.houses.forEach(r=>{if(r.remote===null&&remoteOk.has(r.id))r.remote=r.local;});
-    diag.partial=diag.remoteHouses<diag.localHouses||diag.errors.length>0;
-    s.diag=diag;s.last=Date.now();s.fails=diag.errors.length?s.fails+1:0;
-    RT.status=diag.partial?'warn':'ok';
+    s.diag=diag;s.last=Date.now();
+    if(diag.errors.length){s.fails++;s.backoff=Math.min(120000,(s.backoff||0)?s.backoff*2:15000);}
+    else{s.fails=0;s.backoff=0;}
+    RT.status=diag.errors.length?'warn':'ok';
     save();renderAll();
-    logSync('готово · домов '+diag.remoteHouses+'/'+diag.localHouses+(diag.pushed?' · отправлено '+diag.pushed:' · без изменений')+(diag.errors.length?' · ошибок '+diag.errors.length:''));
+    if(diag.pushed||diag.pulled||diag.errors.length)logSync('готово · отправлено '+diag.pushed+', получено '+diag.pulled+(diag.errors.length?', ошибок '+diag.errors.length:', без ошибок'));
     if(manual){
-      if(diag.partial)toast('Синхронизация неполная: '+diag.remoteHouses+' из '+diag.localHouses+' домов',{type:'error',dur:8000});
+      if(diag.errors.length)toast('Синхронизация с ошибками: '+diag.errors.length+'. Данные на устройстве целы.',{type:'error',dur:7000});
       else toast(diag.pushed||diag.pulled?'Синхронизировано: '+diag.localHouses+' '+pl(diag.localHouses,'дом','дома','домов')+', '+LA().length+' счетов':'Всё уже синхронизировано — изменений нет',{type:'success',dur:4500});
     }
-    if(diag.partial)setTimeout(()=>{if(S.sync.enabled&&!RT.busy&&!document.hidden)syncNow(false,false);},20000);
   }catch(e){
-    s.fails=(s.fails||0)+1;RT.status='err';
-    diag.errors.push('Общий сбой: '+(e.message||e));diag.partial=true;
+    s.fails=(s.fails||0)+1;s.backoff=Math.min(120000,(s.backoff||0)?s.backoff*2:15000);
+    RT.status='err';diag.errors.push('Сбой: '+(e.message||e));
     s.diag=diag;save();logSync('СБОЙ: '+(e.message||e));
     if(manual){
-      let m='Связь с GitHub не удалась — повторим автоматически';
+      let m='Связь с GitHub не удалась — повторим позже';
       if(e.status===401||e.status===403)m='Нет доступа: проверьте токен и права Contents: Read and write';
       else if(e.status===404)m='Репозиторий не найден: проверьте владельца, имя и ветку';
       toast(m,{type:'error',dur:7000});snd('err');
     }
   }finally{RT.busy=false;RT.phase='';RT.done=0;RT.total=0;renderSync();}
 }
-const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false,false);},2200);
+const pushSoon=deb(()=>{if(S.sync.enabled&&!document.hidden)syncNow(false,false);},2500);
 function syncReportHTML(){
   const d=S.sync.diag;
   if(!S.sync.enabled)return '<div class="note">Синхронизация выключена — данные только на этом устройстве.</div>';
   if(!d)return '<div class="note">Ещё не синхронизировано. Нажмите «Синхронизировать».</div>';
   const rows=d.houses||[];
-  return '<div class="note '+(d.partial?'err':'ok')+'" style="margin-top:0">'+(d.partial?'<b>Синхронизация неполная.</b> ':'<b>Всё синхронизировано.</b> ')
-   +'Домов локально: <b>'+d.localHouses+'</b> · в облаке: <b>'+d.remoteHouses+'</b> · отправлено: <b>'+d.pushed+'</b>'+(d.skipped?' · без изменений: '+d.skipped:'')+' · '+fDT(d.at)+'</div>'
-   +'<div class="prev"><table><thead><tr><th>Дом</th><th>На устройстве</th><th>В облаке</th><th>Статус</th></tr></thead><tbody>'
-   +(rows.length?rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td class="n">'+r.local+'</td><td class="n">'+(r.remote===null?'—':r.remote)+'</td><td>'
-     +(r.state==='missing'?'<span class="badge deb">нет файла</span>':r.state==='error'?'<span class="badge deb">ошибка</span>':(r.remote!==null&&r.local>r.remote?'<span class="badge warn">не догружен</span>':'<span class="badge ok">ок</span>'))+'</td></tr>').join('')
+  const bad=d.errors&&d.errors.length;
+  return '<div class="note '+(bad?'err':'ok')+'" style="margin-top:0">'+(bad?'<b>Есть ошибки.</b> ':'<b>Всё в порядке.</b> ')
+   +'Домов: <b>'+d.localHouses+'</b> · отправлено: <b>'+d.pushed+'</b> · получено: <b>'+d.pulled+'</b>'+(d.skipped?' · без изменений: '+d.skipped:'')+(d.idle?' · холостая проверка':'')+' · '+fDT(d.at)+'</div>'
+   +'<div class="prev"><table><thead><tr><th>Дом</th><th>Счетов</th><th>Ревизия</th><th>Статус</th></tr></thead><tbody>'
+   +(rows.length?rows.map(r=>{const h=H(r.id);const f=h?S.sync.files[houseFile(h)]:null;
+     return '<tr><td>'+esc(r.name)+'</td><td class="n">'+r.local+'</td><td class="n">'+(f&&f.rev?esc(f.rev.slice(0,7)):'—')+'</td><td>'
+     +(r.state==='missing'?'<span class="badge deb">нет файла</span>':r.state==='error'?'<span class="badge deb">ошибка</span>':(h&&(h.dirty||S.accounts.some(a=>a.houseId===h.id&&a.dirty))?'<span class="badge warn">к отправке</span>':'<span class="badge ok">ок</span>'))+'</td></tr>';}).join('')
      :'<tr><td colspan="4" style="color:var(--ink3)">Нет данных</td></tr>')
    +'</tbody></table></div>'
-   +(d.errors&&d.errors.length?'<div class="note err"><b>Ошибки ('+d.errors.length+'):</b><br>'+d.errors.map(esc).join('<br>')+'</div>':'');
+   +(bad?'<div class="note err"><b>Ошибки ('+d.errors.length+'):</b><br>'+d.errors.map(esc).join('<br>')+'</div>':'');
 }
 function openSync(){
   const s=S.sync;
-  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Каждый дом — отдельный файл в приватном репозитории. <span class="mono">meta.json</span> хранит <b style="color:var(--navy-800)">объединённый</b> список домов и пишется только при реальных изменениях — поэтому конфликтов версии больше нет.</p>'
+  const body='<p style="font-size:13px;line-height:1.6;color:var(--ink2)">Каждый дом — отдельный файл в приватном репозитории. Файл пишется <b style="color:var(--navy-800)">только когда его содержимое реально изменилось</b>: перед записью берётся свежая версия, а холостая проверка — это один запрос без записи. Поэтому конфликтов и повторных отправок больше нет.</p>'
   +'<div class="fs">Подключение</div>'
   +'<div class="fr"><div class="fg"><label class="fl">Владелец (логин)</label><input class="fi mono" data-f="owner" data-af value="'+esc(s.owner)+'" placeholder="вашлогин" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Репозиторий</label><input class="fi mono" data-f="repo" value="'+esc(s.repo)+'" placeholder="journal-data" autocomplete="off" spellcheck="false"></div></div>'
   +'<div class="fg"><label class="fl">Ветка</label><input class="fi mono" data-f="branch" value="'+esc(s.branch||'main')+'" autocomplete="off" spellcheck="false"></div>'
   +'<div class="fg"><label class="fl">Токен (fine-grained, Contents: Read and write)</label><div class="kw"><input class="fi mono" data-f="token" type="password" value="'+esc(s.token)+'" placeholder="github_pat_…" autocomplete="off" spellcheck="false"><button type="button" class="ib" data-f="eye" aria-label="Показать токен">'+ic('eye','ic sm')+'</button></div></div>'
-  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">проверка каждые 25 секунд; запись только при изменениях</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
+  +'<div class="swr"><div class="t">Автосинхронизация<div class="s">проверка раз в 30 с; запись только при изменениях</div></div><label class="sw"><input type="checkbox" data-f="on"'+(s.enabled?' checked':'')+'><i></i></label></div>'
   +'<div class="sstat"><span class="lamp" id="modLamp"></span><span id="syncTxt">—</span></div>'
-  +'<div class="note">Репозиторий: <b id="gLabel" class="mono">—</b></div>'
+  +'<div class="note">Репозиторий: <b id="gLabel" class="mono">—</b> · к отправке: <b>'+pendingCount()+'</b></div>'
   +'<div class="fs">Состояние по домам</div><div id="syncRep">'+syncReportHTML()+'</div>'
   +'<div class="fs">Журнал обмена</div><div class="log" id="syncLog">'+esc((s.log||[]).join('\n')||'пусто')+'</div>'
   +'<details class="setup"><summary>Как настроить (≈5 минут)</summary><ol>'
@@ -2090,17 +2126,20 @@ function openSync(){
   +'<li>New repository → <span class="mono">journal-data</span> → <b>Private</b> → Add a README → Create.</li>'
   +'<li>Аватар → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate → Only select repositories → <span class="mono">journal-data</span> → Permissions → <b>Contents: Read and write</b> → Generate.</li>'
   +'<li>Вставьте логин, репозиторий, ветку и токен на обоих телефонах → Сохранить → Синхронизировать.</li>'
-  +'<li>Если домов пришло меньше — «Проверить и починить»: недостающие файлы догрузятся.</li></ol></details>';
+  +'<li>Если что-то не догрузилось — «Проверить и починить».</li></ol></details>';
   dialog({title:'Синхронизация · GitHub',icon:'cloud',width:760,body:body,
    footer:'<button type="button" class="btn btn-g" data-f="off">Отключить</button><button type="button" class="btn btn-n" data-f="repair">'+ic('tool','ic sm')+'Проверить и починить</button><button type="button" class="btn btn-n" data-f="run">'+ic('refresh','ic sm')+'Синхронизировать</button><button type="button" class="btn btn-p" data-f="save">Сохранить</button>',
    mount:function(root,q){
      const F=n=>q('[data-f="'+n+'"]');
-     const read=()=>{S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;S.sync.shas={};S.sync.metaSig='';S.sync.reqSig='';save();renderSync();};
+     const read=()=>{const changed=S.sync.owner!==F('owner').value.trim()||S.sync.repo!==F('repo').value.trim()||S.sync.branch!==(F('branch').value.trim()||'main');
+       S.sync.owner=F('owner').value.trim();S.sync.repo=F('repo').value.trim();S.sync.branch=F('branch').value.trim()||'main';S.sync.token=F('token').value.trim();S.sync.enabled=F('on').checked;
+       if(changed){S.sync.files={};S.sync.metaSig='';S.sync.reqRev='';}
+       S.sync.backoff=0;S.sync.fails=0;save();renderSync();};
      F('eye').addEventListener('click',()=>{const i=F('token');i.type=i.type==='password'?'text':'password';});
      q('[data-f="save"]').addEventListener('click',guard(()=>{read();toast('Настройки сохранены',{type:'success'});if(S.sync.enabled&&cfgOk())syncNow(true,false);}));
      q('[data-f="run"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}if(!S.sync.enabled){toast('Включите автосинхронизацию',{type:'error'});return;}syncNow(true,false);}));
-     q('[data-f="repair"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}S.sync.enabled=true;F('on').checked=true;save();toast('Проверяю и догружаю дома…',{dur:5000});syncNow(true,true);}));
-     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',shas:{},enabled:false,fails:0,diag:null,metaSig:'',reqSig:''});F('on').checked=false;F('token').value='';RT.status='off';save();renderAll();toast('GitHub отключён, токен удалён с устройства');}));
+     q('[data-f="repair"]').addEventListener('click',guard(()=>{read();if(!cfgOk()){toast('Заполните владельца, репозиторий и токен',{type:'error'});return;}S.sync.enabled=true;F('on').checked=true;S.sync.files={};S.sync.metaSig='';save();toast('Проверяю и догружаю дома…',{dur:5000});syncNow(true,true);}));
+     q('[data-f="off"]').addEventListener('click',guard(()=>{Object.assign(S.sync,{token:'',enabled:false,fails:0,backoff:0,diag:null,metaSig:'',reqRev:'',files:{}});F('on').checked=false;F('token').value='';RT.status='off';save();renderAll();toast('GitHub отключён, токен удалён с устройства');}));
      renderSync();
    }});
 }
@@ -2110,7 +2149,7 @@ function openIph(){
     +'<div class="step"><span>Разместите <span class="mono">index.html</span> на <b>GitHub Pages</b>: репозиторий приложения → Settings → Pages → branch main.</span></div>'
     +'<div class="step"><span>Откройте ссылку в <b>Safari</b> на iPhone и в Chrome на Android.</span></div>'
     +'<div class="step"><span>iPhone: <b>Поделиться → «На экран “Домой”»</b>. Android: меню → «Добавить на главный экран».</span></div>'
-    +'<div class="step"><span>На обоих укажите одинаковые владельца, репозиторий, ветку и токен. Если домов пришло меньше — «Проверить и починить».</span></div></div>'
+    +'<div class="step"><span>На обоих укажите одинаковые владельца, репозиторий, ветку и токен.</span></div></div>'
     +'<div class="note"><b>Excel остаётся источником истины:</b> приложение не начисляет и не пересчитывает.</div>',
    footer:'<button type="button" class="btn btn-g" data-f="x">Понятно</button><button type="button" class="btn btn-p" data-f="s">'+ic('cloud','ic sm')+'Настроить облако</button>',
    mount:function(root,q,close){q('[data-f="x"]').addEventListener('click',close);q('[data-f="s"]').addEventListener('click',()=>{close();openSync();});}});
@@ -2196,7 +2235,7 @@ function bind(){
   $('#saveViewBtn').onclick=guard(()=>{closeSide();openSaveView();});
   $('#syncOpen').onclick=guard(openSync);
   $('#dataOpen').onclick=guard(openDataCheck);
-  $('#syncFix').onclick=guard(()=>{if(!cfgOk()){openSync();return;}S.sync.enabled=true;save();toast('Догружаю недостающие дома…',{dur:5000});syncNow(true,true);});
+  $('#syncFix').onclick=guard(()=>{if(!cfgOk()){openSync();return;}S.sync.enabled=true;S.sync.files={};S.sync.metaSig='';save();toast('Проверяю и догружаю дома…',{dur:5000});syncNow(true,true);});
   $('#stats').addEventListener('click',guard(e=>{
     const t=e.target.closest('[data-stat]');if(!t)return;
     if(t.dataset.stat==='debt'){openDebt();snd('tick');}
@@ -2287,7 +2326,7 @@ function bind(){
     const r=R(UI.did);if(!r)return;
     if(act==='copy')copyTxt(r.ls||'');
     else if(act==='edit'){closeLayer($('#drawer'));openReq(r.id);}
-    else if(act==='dup'){const nid=uid();const c=Object.assign({},strip(r),{id:nid,done:false,demo:false,createdAt:Date.now(),updatedAt:Date.now(),order:minOrder()-10,dirty:true});hayR(c);S.records.push(c);closeLayer($('#drawer'));commit({flash:nid});snd('save');toast('Заявка продублирована',{type:'success'});}
+    else if(act==='dup'){const nid=uid();const c=Object.assign({},clean(r),{id:nid,done:false,demo:false,createdAt:Date.now(),updatedAt:Date.now(),order:minOrder()-10,dirty:true});hayR(c);S.records.push(c);closeLayer($('#drawer'));commit({flash:nid});snd('save');toast('Заявка продублирована',{type:'success'});}
     else if(act==='done'){r.done=!r.done;touch(r);commit({flash:r.id});snd(r.done?'done':'tick');}
     else if(act==='up')moveReq(r.id,-1);
     else if(act==='down')moveReq(r.id,1);
@@ -2315,8 +2354,13 @@ function bind(){
     else if(e.key==='2'){S.sec='houses';UI.sel.clear();syncUI();save();renderAll({anim:true});}
     else if(e.key==='3'){S.sec='req';UI.sel.clear();UI.page=60;syncUI();save();renderAll({anim:true});}
   }));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.last>25000)syncNow(false,false);});
-  setInterval(()=>{if(S.sync.enabled&&!document.hidden&&!RT.busy)syncNow(false,false);},25000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.sync.enabled&&Date.now()-S.sync.lastTry>30000+(S.sync.backoff||0))syncNow(false,false);});
+  setInterval(()=>{
+    if(!S.sync.enabled||document.hidden||RT.busy)return;
+    const wait=30000+(S.sync.backoff||0)+JITTER;
+    if(Date.now()-(S.sync.lastTry||0)<wait)return;
+    syncNow(false,false);
+  },5000);
   let lastY=0;
   window.addEventListener('scroll',()=>{const y=scrollY;if(y<lastY)return;lastY=y;
     if($('#more').hidden)return;
@@ -2350,7 +2394,7 @@ function init(){
   sndUI();bind();syncUI();renderAll({anim:true});appIcon();
   if(!LA().length&&!LR().length)setTimeout(()=>toast('Журнал пуст. Нажмите «Импорт Excel» и загрузите файлы по домам.',{dur:7000}),600);
   else if(demoCount())setTimeout(()=>toast('В журнале есть демо-данные — они помечены и удаляются одной кнопкой сверху.',{dur:7000}),600);
-  if(S.sync.enabled&&cfgOk())setTimeout(()=>syncNow(false,false),900);
+  if(S.sync.enabled&&cfgOk())setTimeout(()=>syncNow(false,false),1200);
 }
 try{init();}catch(e){reportError(e);}
 })();
